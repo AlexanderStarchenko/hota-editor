@@ -1,0 +1,23 @@
+# Runtime logs & local settings
+app.log
+app.log.*
+settings.json
+
+# Generated caches (rebuilt automatically from local HotA installation)
+assets_cache/
+catalog_cache.json
+creatures_cache.json
+
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.env
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

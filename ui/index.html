@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>HotA — Редактор героев</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="icon" type="image/png" href="/logo.png">
+  <script>
+    (function () {
+      try {
+        window.__INITIAL_THEME__ = null;
+        var saved = window.__INITIAL_THEME__ || localStorage.getItem("hota_editor_theme");
+        var theme = saved === "light" || saved === "dark"
+          ? saved
+          : (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- TOP APPLICATION BAR -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <img src="/logo.png" alt="" width="28" height="28" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;">
+          </span>
+          <div class="brand-text">
+            <h1>HotA Редактор</h1>
+          </div>
+        </div>
+
+        <span class="topbar-divider" aria-hidden="true"></span>
+
+        <div class="conn-indicator" id="conn-pill" role="status" aria-live="polite">
+          <span class="conn-dot" id="conn-dot" aria-hidden="true"></span>
+          <span id="conn-text">Проверка игры…</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm btn-icon-only theme-toggle-btn"
+          id="theme-toggle-btn"
+          aria-label="Переключить тему оформления"
+          title="Переключить тему оформления"
+        >
+          <svg class="icon theme-icon-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="3"/>
+            <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06"/>
+          </svg>
+          <svg class="icon theme-icon-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13.25 9.85A5.5 5.5 0 0 1 6.15 2.75a5.5 5.5 0 1 0 7.1 7.1Z"/>
+          </svg>
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" id="refresh-btn" title="Перечитать память игры (F5)">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65"/>
+            <path d="M13.5 2.75v2.75h-2.75"/>
+          </svg>
+          <span class="btn-label" id="refresh-btn-label">Обновить</span>
+          <kbd class="kbd">F5</kbd>
+        </button>
+      </div>
+    </header>
+
+    <!-- MAIN DESKTOP WORKSPACE -->
+    <main class="workspace">
+      <!-- LEFT HERO SIDEBAR -->
+      <aside class="sidebar" aria-label="Список героев">
+        <div class="sidebar-top">
+          <div class="sidebar-header">
+            <div class="sidebar-title-group">
+              <h2>Герои</h2>
+              <span class="count-tag" id="heroes-count">0</span>
+            </div>
+            <div class="segmented segmented-xs" id="hero-owner-filter" role="group" aria-label="Фильтр владельца" hidden>
+              <button type="button" class="seg-btn is-active" data-owner-filter="all">Все</button>
+              <button type="button" class="seg-btn" data-owner-filter="active">Мои</button>
+            </div>
+          </div>
+
+          <div class="search-field">
+            <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5"/>
+              <path d="M10.5 10.5L13.75 13.75"/>
+            </svg>
+            <label for="hero-search" class="visually-hidden">Поиск героя</label>
+            <input
+              type="search"
+              id="hero-search"
+              class="input input-search"
+              placeholder="Имя или цвет игрока…"
+              autocomplete="off"
+              spellcheck="false"
+            >
+          </div>
+        </div>
+
+        <div class="hero-list scroller" id="hero-list" role="listbox" aria-label="Активные герои"></div>
+      </aside>
+
+      <!-- RIGHT EDITOR PANE -->
+      <section class="editor-area" aria-label="Редактор">
+        <!-- DISCONNECTED EMPTY STATE -->
+        <div class="empty-state" id="empty-state">
+          <div class="empty-card">
+            <div class="empty-emblem" aria-hidden="true">
+              <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 3.5L22.5 7v6.5c0 5.4-3.6 9.8-8.5 11.2-4.9-1.4-8.5-5.8-8.5-11.2V7L14 3.5z"/>
+                <path d="M14 9.5v9"/>
+                <path d="M10.5 13.5h7"/>
+              </svg>
+            </div>
+            <h2 id="empty-title">Подключитесь к запущенной игре</h2>
+            <p id="empty-subtitle">Запустите Heroes 3: HotA и загрузите партию — редактор подключится автоматически.</p>
+            <ol class="empty-steps">
+              <li><span>1</span>Запустите Heroes III: Horn of the Abyss</li>
+              <li><span>2</span>Загрузите сохранение или начните новую карту</li>
+              <li><span>3</span>Нажмите «Подключить» или дождитесь автоподключения</li>
+            </ol>
+            <button type="button" class="btn btn-primary" id="empty-refresh-btn">Подключить</button>
+          </div>
+        </div>
+
+        <!-- CONNECTED EDITOR CONTENT -->
+        <div class="hero-content" id="hero-content" hidden>
+          <!-- HERO CONTEXT HEADER -->
+          <div class="hero-header">
+            <div class="hero-identity">
+              <span class="owner-stripe" id="hero-owner-dot" aria-hidden="true"></span>
+              <span class="game-sprite game-portrait sprite-heroes hero-header-portrait" id="hero-header-portrait" aria-hidden="true" hidden></span>
+              <div class="hero-identity-text">
+                <div class="hero-name-row">
+                  <h2 id="hero-name">—</h2>
+                  <span class="hero-meta-text" id="hero-meta-text">—</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="hero-header-actions">
+              <button
+                type="button"
+                class="btn btn-ghost-danger btn-sm"
+                id="revert-btn"
+                title="Вернуть все параметры, армию, навыки, заклинания и артефакты героя к исходному снимку сессии"
+              >
+                <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.5 6.5h6a3.5 3.5 0 1 1 0 7H7"/>
+                  <path d="M6 4L3.5 6.5 6 9"/>
+                </svg>
+                <span>Откатить героя</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- PRIMARY NAVIGATION TABS (4 HERO + 3 WORLD) -->
+          <nav class="tabs-bar scroller" role="tablist" aria-label="Разделы редактора">
+            <div class="tabs-group" role="presentation">
+              <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="army" title="Армия и статы (Alt+1)">
+                <span>Армия и статы</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="skills" title="Вторичные навыки (Alt+2)">
+                <span>Навыки</span>
+                <span class="tab-badge" id="tab-badge-skills">0/8</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="spells" title="Книга заклинаний (Alt+3)">
+                <span>Заклинания</span>
+                <span class="tab-badge" id="tab-badge-spells">0</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="artifacts" title="Артефакты и рюкзак (Alt+4)">
+                <span>Артефакты</span>
+                <span class="tab-badge" id="tab-badge-artifacts">0</span>
+              </button>
+            </div>
+
+            <span class="tabs-divider" aria-hidden="true"></span>
+
+            <div class="tabs-group" role="presentation">
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="resources" title="Ресурсы игроков (Alt+5)">
+                <span>Ресурсы</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="town" title="Настройка замка (Alt+6)">
+                <span>Замок</span>
+                <span class="tab-badge" id="tab-badge-towns">0</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="grail" title="Грааль и карта (Alt+7)">
+                <span>Грааль и карта</span>
+              </button>
+            </div>
+          </nav>
+
+          <!-- ============================================================ -->
+          <!-- TAB 1: ARMY, PRIMARY SKILLS & HERO PARAMETERS                -->
+          <!-- ============================================================ -->
+          <div class="tab-panel scroller" id="panel-army" role="tabpanel">
+            <!-- UNIFIED STATS & SKILLS SECTION -->
+            <section class="panel-section">
+              <div class="section-head">
+                <div class="section-title-row">
+                  <h3>Характеристики героя</h3>
+                  <span class="dirty-pill" id="stats-dirty-pill" hidden>Есть несохранённые правки</span>
+                </div>
+                <div class="section-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" id="discard-stats-btn" hidden>Сбросить</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="apply-hero-all-btn" title="Применить навыки и параметры (Enter / Ctrl+S)">
+                    Применить
+                  </button>
+                </div>
+              </div>
+
+              <!-- 4 PRIMARY SKILLS -->
+              <div class="primary-skills-grid">
+                <div class="stat-tile" data-dirty-target="skill-attack">
+                  <div class="stat-tile-head">
+                    <label for="skill-attack">
+                      <svg class="stat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12.5 3.5L5.5 10.5M4 9l3 3M3.5 12.5l1.5-1.5"/>
+                        <path d="M10 3.5h2.5V6"/>
+                      </svg>
+                      Атака
+                    </label>
+                    <span class="stat-range">0–127</span>
+                  </div>
+                  <div class="stepper">
+                    <button type="button" class="step-btn" data-skill="attack" data-delta="-1" title="Уменьшить (Shift+клик: −5)" aria-label="Уменьшить атаку">−</button>
+                    <input type="text" inputmode="numeric" id="skill-attack" class="step-input" value="0" maxlength="3">
+                    <button type="button" class="step-btn" data-skill="attack" data-delta="1" title="Увеличить (Shift+клик: +5)" aria-label="Увеличить атаку">+</button>
+                  </div>
+                </div>
+
+                <div class="stat-tile" data-dirty-target="skill-defense">
+                  <div class="stat-tile-head">
+                    <label for="skill-defense">
+                      <svg class="stat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M8 2.25L13 4.25v3.75c0 3.1-2.1 5.4-5 6.25-2.9-.85-5-3.15-5-6.25V4.25L8 2.25z"/>
+                      </svg>
+                      Защита
+                    </label>
+                    <span class="stat-range">0–127</span>
+                  </div>
+                  <div class="stepper">
+                    <button type="button" class="step-btn" data-skill="defense" data-delta="-1" title="Уменьшить (Shift+клик: −5)" aria-label="Уменьшить защиту">−</button>
+                    <input type="text" inputmode="numeric" id="skill-defense" class="step-input" value="0" maxlength="3">
+                    <button type="button" class="step-btn" data-skill="defense" data-delta="1" title="Увеличить (Shift+клик: +5)" aria-label="Увеличить защиту">+</button>
+                  </div>
+                </div>
+
+                <div class="stat-tile" data-dirty-target="skill-spell_power">
+                  <div class="stat-tile-head">
+                    <label for="skill-spell_power">
+                      <svg class="stat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M8.5 2.25L4 8.75h4L7.5 13.75 12 7.25H8l.5-5z"/>
+                      </svg>
+                      Сила магии
+                    </label>
+                    <span class="stat-range">0–127</span>
+                  </div>
+                  <div class="stepper">
+                    <button type="button" class="step-btn" data-skill="spell_power" data-delta="-1" title="Уменьшить (Shift+клик: −5)" aria-label="Уменьшить силу магии">−</button>
+                    <input type="text" inputmode="numeric" id="skill-spell_power" class="step-input" value="0" maxlength="3">
+                    <button type="button" class="step-btn" data-skill="spell_power" data-delta="1" title="Увеличить (Shift+клик: +5)" aria-label="Увеличить силу магии">+</button>
+                  </div>
+                </div>
+
+                <div class="stat-tile" data-dirty-target="skill-knowledge">
+                  <div class="stat-tile-head">
+                    <label for="skill-knowledge">
+                      <svg class="stat-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M2.75 3.75h3.75a2 2 0 0 1 1.5.75 2 2 0 0 1 1.5-.75h3.75v8.5H9.5a1.5 1.5 0 0 0-1.5.75 1.5 1.5 0 0 0-1.5-.75H2.75v-8.5z"/>
+                        <path d="M8 4.5v8.5"/>
+                      </svg>
+                      Знания
+                    </label>
+                    <span class="stat-range">0–127</span>
+                  </div>
+                  <div class="stepper">
+                    <button type="button" class="step-btn" data-skill="knowledge" data-delta="-1" title="Уменьшить (Shift+клик: −5)" aria-label="Уменьшить знания">−</button>
+                    <input type="text" inputmode="numeric" id="skill-knowledge" class="step-input" value="0" maxlength="3">
+                    <button type="button" class="step-btn" data-skill="knowledge" data-delta="1" title="Увеличить (Shift+клик: +5)" aria-label="Увеличить знания">+</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 6 HERO PARAMETERS (LINKED XP↔LVL + MANA + MOVEMENT + MORALE + LUCK) -->
+              <div class="hero-params-grid">
+                <div class="stat-tile stat-tile-linked" data-dirty-target="stat-exp-lvl">
+                  <div class="stat-tile-head">
+                    <label for="stat-experience">Опыт ↔ Уровень</label>
+                    <span class="stat-range">1–75</span>
+                  </div>
+                  <div class="linked-pair">
+                    <input
+                      type="text"
+                      inputmode="numeric"
+                      id="stat-experience"
+                      class="input num-input"
+                      value="0"
+                      maxlength="10"
+                      aria-label="Опыт"
+                      title="Опыт и уровень синхронизируются автоматически (уровни 1–75)"
+                    >
+                    <span class="link-glyph" aria-hidden="true">↔</span>
+                    <input
+                      type="text"
+                      inputmode="numeric"
+                      id="stat-level"
+                      class="input num-input input-lvl"
+                      value="1"
+                      maxlength="4"
+                      aria-label="Уровень"
+                      title="Уровень героя (1–75) — автоматически пересчитывает опыт"
+                    >
+                  </div>
+                </div>
+
+                <div class="stat-tile" data-dirty-target="stat-mana">
+                  <div class="stat-tile-head">
+                    <label for="stat-mana">Мана</label>
+                    <button type="button" class="quick-pill" id="full-mana-btn" title="Мгновенно восстановить полную ману в игре (1 клик)">
+                      Полная
+                    </button>
+                  </div>
+                  <input type="text" inputmode="numeric" id="stat-mana" class="input num-input" value="0" maxlength="5">
+                </div>
+
+                <div class="stat-tile" data-dirty-target="stat-movement">
+                  <div class="stat-tile-head">
+                    <label for="stat-movement">Очки хода</label>
+                    <button type="button" class="quick-pill" id="full-mov-btn" title="Мгновенно восстановить полный запас хода в игре (1 клик)">
+                      Полный
+                    </button>
+                  </div>
+                  <input type="text" inputmode="numeric" id="stat-movement" class="input num-input" value="0" maxlength="6">
+                </div>
+
+                <div class="stat-tile" data-dirty-target="stat-morale">
+                  <div class="stat-tile-head">
+                    <label for="stat-morale">Мораль</label>
+                    <button type="button" class="quick-pill" id="max-morale-btn" title="Мгновенно задать бонус морали +3 (1 клик)">
+                      +3
+                    </button>
+                  </div>
+                  <div class="stepper">
+                    <button type="button" class="stat-step-btn" data-stat="morale_bonus" data-delta="-1" title="Уменьшить (Shift+клик: −3)" aria-label="Уменьшить мораль">−</button>
+                    <input type="text" id="stat-morale" class="step-input" value="0" maxlength="4" title="Бонус к боевому духу (−127…+127; эффективный диапазон в бою от −3 до +3)">
+                    <button type="button" class="stat-step-btn" data-stat="morale_bonus" data-delta="1" title="Увеличить (Shift+клик: +3)" aria-label="Увеличить мораль">+</button>
+                  </div>
+                </div>
+
+                <div class="stat-tile" data-dirty-target="stat-luck">
+                  <div class="stat-tile-head">
+                    <label for="stat-luck">Удача</label>
+                    <button type="button" class="quick-pill" id="max-luck-btn" title="Мгновенно задать бонус удачи +3 (1 клик)">
+                      +3
+                    </button>
+                  </div>
+                  <div class="stepper">
+                    <button type="button" class="stat-step-btn" data-stat="luck_bonus" data-delta="-1" title="Уменьшить (Shift+клик: −3)" aria-label="Уменьшить удачу">−</button>
+                    <input type="text" id="stat-luck" class="step-input" value="0" maxlength="4" title="Бонус к удаче (−127…+127; эффективный диапазон в бою от −3 до +3)">
+                    <button type="button" class="stat-step-btn" data-stat="luck_bonus" data-delta="1" title="Увеличить (Shift+клик: +3)" aria-label="Увеличить удачу">+</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ARMY MASTER-DETAIL SECTION -->
+            <section class="panel-section">
+              <div class="section-head">
+                <div class="section-title-row">
+                  <h3>Армия героя</h3>
+                  <span class="count-tag" id="hero-army-count">0/7</span>
+                  <span class="section-hint">Выберите слот слева, чтобы изменить существо или количество</span>
+                </div>
+              </div>
+
+              <div class="army-split">
+                <!-- LEFT: 7 ARMY SLOTS -->
+                <div class="slots-list" id="slots-list" role="listbox" aria-label="Слоты армии"></div>
+
+                <!-- RIGHT: INLINE SLOT INSPECTOR -->
+                <div class="inspector-box" id="slot-editor">
+                  <div class="inspector-head">
+                    <span class="inspector-title" id="slot-editor-title">Слот 1</span>
+                    <span class="inspector-selection" id="slot-selected-creature">Не выбрано</span>
+                  </div>
+
+                  <div class="search-field">
+                    <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                      <circle cx="7" cy="7" r="4.5"/>
+                      <path d="M10.5 10.5L13.75 13.75"/>
+                    </svg>
+                    <label for="creature-search" class="visually-hidden">Поиск существа</label>
+                    <input
+                      type="search"
+                      id="creature-search"
+                      class="input input-search"
+                      placeholder="Поиск существа или города…"
+                      autocomplete="off"
+                      spellcheck="false"
+                    >
+                  </div>
+
+                  <div class="picker-list scroller" id="creature-picker-list" role="listbox" aria-label="Выбор существа"></div>
+
+                  <div class="qty-row">
+                    <div class="qty-input-wrap">
+                      <label for="slot-count" class="field-label">Кол-во</label>
+                      <input
+                        type="text"
+                        inputmode="numeric"
+                        id="slot-count"
+                        class="input num-input qty-input"
+                        value="30"
+                        maxlength="6"
+                      >
+                    </div>
+                    <div class="qty-presets" role="group" aria-label="Быстрое количество">
+                      <button type="button" class="quick-pill" data-qty-op="add" data-qty-val="10">+10</button>
+                      <button type="button" class="quick-pill" data-qty-op="add" data-qty-val="100">+100</button>
+                      <button type="button" class="quick-pill" data-qty-op="mul" data-qty-val="2">×2</button>
+                      <button type="button" class="quick-pill" data-qty-op="set" data-qty-val="999">999</button>
+                    </div>
+                  </div>
+
+                  <div class="inspector-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="apply-slot-btn">Применить слот</button>
+                    <button type="button" class="btn btn-ghost-danger btn-sm" id="clear-slot-btn">Очистить</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- ============================================================ -->
+          <!-- TAB 2: SECONDARY SKILLS (1-CLICK ADD CATALOG)                -->
+          <!-- ============================================================ -->
+          <div class="tab-panel scroller" id="panel-skills" role="tabpanel" hidden>
+            <section class="panel-section">
+              <div class="section-head">
+                <div class="section-title-row">
+                  <h3>Текущие навыки</h3>
+                  <span class="count-tag" id="sec-skills-count">0 / 8</span>
+                </div>
+                <span class="section-hint">Переключайте ступень или удаляйте в один клик</span>
+              </div>
+              <div class="sec-skills-list" id="sec-skills-list"></div>
+            </section>
+
+            <section class="panel-section">
+              <div class="section-head section-head-wrap">
+                <div class="section-title-row">
+                  <h3>Добавить навык</h3>
+                  <span class="section-hint" id="sec-skill-limit-hint">Нажмите на навык, чтобы сразу выдать герою</span>
+                </div>
+                <div class="skill-add-controls">
+                  <span class="field-label">Ступень:</span>
+                  <div class="segmented segmented-sm" id="sec-skill-level-group" role="group" aria-label="Ступень добавляемого навыка">
+                    <button type="button" class="seg-btn" data-level="1">Базовый</button>
+                    <button type="button" class="seg-btn" data-level="2">Продвинутый</button>
+                    <button type="button" class="seg-btn is-active" data-level="3">Экспертный</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="search-field search-field-narrow">
+                <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="7" cy="7" r="4.5"/>
+                  <path d="M10.5 10.5L13.75 13.75"/>
+                </svg>
+                <label for="sec-skill-search" class="visually-hidden">Поиск вторичного навыка</label>
+                <input
+                  type="search"
+                  id="sec-skill-search"
+                  class="input input-search"
+                  placeholder="Быстрый поиск навыка (Enter — добавить первый)…"
+                  autocomplete="off"
+                >
+              </div>
+
+              <div class="skill-catalog-grid" id="sec-skill-catalog"></div>
+            </section>
+          </div>
+
+          <!-- ============================================================ -->
+          <!-- TAB 3: SPELLBOOK                                             -->
+          <!-- ============================================================ -->
+          <div class="tab-panel scroller" id="panel-spells" role="tabpanel" hidden>
+            <section class="panel-section">
+              <div class="spell-toolbar">
+                <div class="spellbook-status">
+                  <span class="book-status-pill" id="spellbook-badge">
+                    <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 2.75h8.5a1.5 1.5 0 0 1 1.5 1.5v9H4.5A1.5 1.5 0 0 1 3 11.75v-9z"/>
+                      <path d="M3 11.25h10"/>
+                    </svg>
+                    <span id="spellbook-badge-text">Книга: —</span>
+                  </span>
+                  <button type="button" class="btn btn-secondary btn-sm" id="toggle-spellbook-btn">Выдать книгу</button>
+                  <span class="count-tag" id="spells-learned-count">0 / 70</span>
+                </div>
+
+                <div class="spell-actions">
+                  <div class="btn-group">
+                    <button type="button" class="btn btn-primary btn-sm" id="learn-all-spells-btn">Выучить все</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="learn-adv-spells-btn" title="Добавить все походные заклинания в книгу героя">+ Походные</button>
+                  </div>
+                  <button type="button" class="btn btn-ghost-danger btn-sm" id="clear-spells-btn">Очистить книгу</button>
+                </div>
+              </div>
+
+              <div class="spell-filters">
+                <div class="search-field spell-search-box">
+                  <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="7" cy="7" r="4.5"/>
+                    <path d="M10.5 10.5L13.75 13.75"/>
+                  </svg>
+                  <label for="spell-search" class="visually-hidden">Поиск заклинания</label>
+                  <input type="search" id="spell-search" class="input input-search" placeholder="Поиск заклинания…" autocomplete="off">
+                </div>
+
+                <div class="segmented segmented-sm" id="spell-school-filters" role="group" aria-label="Школа магии">
+                  <button type="button" class="seg-btn is-active" data-school="all">Все</button>
+                  <button type="button" class="seg-btn" data-school="earth"><span class="school-dot school-earth"></span>Земля</button>
+                  <button type="button" class="seg-btn" data-school="water"><span class="school-dot school-water"></span>Вода</button>
+                  <button type="button" class="seg-btn" data-school="fire"><span class="school-dot school-fire"></span>Огонь</button>
+                  <button type="button" class="seg-btn" data-school="air"><span class="school-dot school-air"></span>Воздух</button>
+                </div>
+
+                <div class="segmented segmented-sm" id="spell-level-filters" role="group" aria-label="Уровень заклинания">
+                  <button type="button" class="seg-btn is-active" data-level="0">Все</button>
+                  <button type="button" class="seg-btn" data-level="1">1</button>
+                  <button type="button" class="seg-btn" data-level="2">2</button>
+                  <button type="button" class="seg-btn" data-level="3">3</button>
+                  <button type="button" class="seg-btn" data-level="4">4</button>
+                  <button type="button" class="seg-btn" data-level="5">5</button>
+                </div>
+
+                <button type="button" class="toggle-chip" id="spell-adv-only-btn" aria-pressed="false" title="Фильтр: показать только походные заклинания">
+                  Только походные
+                </button>
+
+                <button type="button" class="btn btn-ghost btn-sm" id="spell-reset-filters-btn" hidden title="Сбросить все фильтры заклинаний">
+                  Сбросить
+                </button>
+              </div>
+
+              <div class="spells-grid" id="spells-grid"></div>
+            </section>
+          </div>
+
+          <!-- ============================================================ -->
+          <!-- TAB 4: ARTIFACTS (GROUPED SLOTS + 1-CLICK EQUIP + BACKPACK)  -->
+          <!-- ============================================================ -->
+          <div class="tab-panel scroller" id="panel-artifacts" role="tabpanel" hidden>
+            <section class="panel-section">
+              <div class="section-head">
+                <div class="section-title-row">
+                  <h3>Надетые артефакты</h3>
+                  <span class="count-tag" id="equipped-art-count">0 / 19</span>
+                  <span class="section-hint">Выберите слот слева и нажмите на артефакт справа, чтобы надеть в 1 клик</span>
+                </div>
+              </div>
+
+              <div class="artifacts-split">
+                <!-- LEFT: 19 SLOTS IN 3 LOGICAL GROUPS -->
+                <div class="body-slots-groups" id="body-slots-grid"></div>
+
+                <!-- RIGHT: STICKY SLOT PICKER -->
+                <div class="inspector-box inspector-sticky">
+                  <div class="inspector-head">
+                    <div>
+                      <span class="inspector-title" id="art-slot-title">Слот: Голова</span>
+                      <div class="inspector-current-val" id="art-slot-current">Пусто</div>
+                    </div>
+                    <button type="button" class="btn btn-ghost-danger btn-sm" id="unequip-art-btn">Снять</button>
+                  </div>
+
+                  <div class="lock-banner" id="art-slot-lock-msg" hidden>
+                    <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3.5" y="7.25" width="9" height="6.25" rx="1.5"/>
+                      <path d="M5.5 7.25V5.25a2.5 2.5 0 0 1 5 0v2"/>
+                    </svg>
+                    <span>Слот заблокирован сборным артефактом</span>
+                  </div>
+
+                  <div class="search-field">
+                    <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                      <circle cx="7" cy="7" r="4.5"/>
+                      <path d="M10.5 10.5L13.75 13.75"/>
+                    </svg>
+                    <label for="art-equip-search" class="visually-hidden">Поиск подходящего артефакта</label>
+                    <input type="search" id="art-equip-search" class="input input-search" placeholder="Поиск подходящего артефакта…" autocomplete="off">
+                  </div>
+
+                  <div class="picker-list picker-list-tall scroller" id="art-equip-list" role="listbox" aria-label="Подходящие артефакты"></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel-section">
+              <div class="section-head">
+                <div class="section-title-row">
+                  <h3>Рюкзак героя</h3>
+                  <span class="count-tag" id="backpack-count">0 / 64</span>
+                </div>
+                <span class="section-hint">Нажмите на предмет слева, чтобы сразу положить в рюкзак</span>
+              </div>
+
+              <div class="backpack-split">
+                <div class="inspector-box">
+                  <div class="search-field">
+                    <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                      <circle cx="7" cy="7" r="4.5"/>
+                      <path d="M10.5 10.5L13.75 13.75"/>
+                    </svg>
+                    <label for="art-bp-search" class="visually-hidden">Поиск артефакта для рюкзака</label>
+                    <input type="search" id="art-bp-search" class="input input-search" placeholder="Добавить артефакт в рюкзак…" autocomplete="off">
+                  </div>
+                  <div class="picker-list picker-list-bp scroller" id="art-bp-list" role="listbox" aria-label="Артефакты для рюкзака"></div>
+                </div>
+
+                <div class="backpack-inventory">
+                  <div class="backpack-list scroller" id="backpack-list"></div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- ============================================================ -->
+          <!-- TAB 5: PLAYER RESOURCES                                      -->
+          <!-- ============================================================ -->
+          <div class="tab-panel scroller" id="panel-resources" role="tabpanel" hidden>
+            <section class="panel-section">
+              <div class="section-head section-head-wrap">
+                <div class="section-title-row">
+                  <h3>Ресурсы игроков</h3>
+                  <span class="dirty-pill" id="res-dirty-pill" hidden>Есть несохранённые правки</span>
+                </div>
+                <div class="section-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" id="discard-res-btn" hidden>Сбросить</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="apply-res-btn" title="Применить введённые значения ресурсов (Enter / Ctrl+S)">Применить</button>
+                  <button type="button" class="btn btn-ghost-danger btn-sm" id="revert-res-btn" title="Вернуть ресурсы игрока к исходному снимку сессии">
+                    <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.5 6.5h6a3.5 3.5 0 1 1 0 7H7"/>
+                      <path d="M6 4L3.5 6.5 6 9"/>
+                    </svg>
+                    <span>Откатить ресурсы</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="player-tabs" id="player-tabs" role="tablist" aria-label="Выбор игрока"></div>
+              <p class="section-hint res-subhint">Быстрые кнопки (+100 / +1K / +10K / +100K) применяются сразу в 1 клик. Ввод вручную — кнопкой «Применить» или Enter.</p>
+              <div class="resources-grid" id="resources-grid"></div>
+            </section>
+          </div>
+
+          <!-- ============================================================ -->
+          <!-- TAB 6: TOWN / CASTLE EDITOR                                  -->
+          <!-- ============================================================ -->
+          <div class="tab-panel scroller" id="panel-town" role="tabpanel" hidden>
+            <!-- Compact Town Selector Bar -->
+            <section class="panel-section town-picker-bar">
+              <div class="town-picker-head">
+                <div class="section-title-row">
+                  <h3>Замки</h3>
+                  <div class="segmented segmented-xs" id="town-owner-filter" role="group" aria-label="Фильтр владельца замков">
+                    <button type="button" class="seg-btn is-active" data-town-filter="active" id="town-filter-active-btn">Мои</button>
+                    <button type="button" class="seg-btn" data-town-filter="all" id="town-filter-all-btn">Все</button>
+                  </div>
+                </div>
+                <span class="town-picker-count" id="town-picker-count"></span>
+              </div>
+              <div class="town-selector-strip scroller" id="town-selector-list" role="tablist" aria-label="Выбор замка"></div>
+              <p class="section-hint" id="town-empty-hint" hidden>Замков не найдено. Переключите фильтр на «Все».</p>
+            </section>
+
+            <div id="town-editor-body" hidden>
+              <!-- Selected Town Context Header + Undo + Sub-Navigation (Gestalt Proximity) -->
+              <section class="panel-section town-context-card">
+                <div class="town-summary-row">
+                  <div class="town-summary-main">
+                    <span class="owner-stripe" id="town-owner-stripe" aria-hidden="true"></span>
+                    <span class="game-sprite game-portrait sprite-towns town-header-portrait" id="town-header-portrait" aria-hidden="true" hidden></span>
+                    <div class="town-summary-info">
+                      <div class="town-summary-title-row">
+                        <h3 id="town-name">—</h3>
+                        <span class="town-type-badge" id="town-type-badge">—</span>
+                      </div>
+                      <div class="town-summary-meta" id="town-meta-text">—</div>
+                    </div>
+                  </div>
+                  <div class="town-quick-flags">
+                    <button type="button" class="btn btn-secondary btn-sm" id="town-reset-daily-btn" title="Сбросить ограничение на 1 постройку в день">Сбросить стройку</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="town-mana-vortex-btn" title="Сделать Вихрь маны снова доступным" hidden>Вихрь маны</button>
+                    <button type="button" class="btn btn-ghost-danger btn-sm" id="revert-town-btn" title="Вернуть постройки, найм и гарнизон замка к исходному снимку сессии" disabled>
+                      <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3.5 6.5h6a3.5 3.5 0 1 1 0 7H7"/>
+                        <path d="M6 4L3.5 6.5 6 9"/>
+                      </svg>
+                      <span>Откатить</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Sub-navigation with live status badges (Nielsen #1) -->
+                <div class="town-subnav">
+                  <div class="segmented segmented-sm" id="town-subtabs" role="tablist" aria-label="Разделы замка">
+                    <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-town-subtab="buildings">
+                      <span>Постройки</span>
+                      <span class="seg-badge" id="town-subbadge-buildings">0</span>
+                    </button>
+                    <button type="button" class="seg-btn" role="tab" aria-selected="false" data-town-subtab="army">
+                      <span>Гарнизон и найм</span>
+                      <span class="seg-badge" id="town-subbadge-army">0/7</span>
+                    </button>
+                    <button type="button" class="seg-btn" role="tab" aria-selected="false" data-town-subtab="heroes">
+                      <span>Герои</span>
+                      <span class="seg-badge" id="town-subbadge-heroes">0/2</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Sub-panel: Buildings (Hick's & Miller's laws: progressive tiers + unified dwelling rows) -->
+              <section class="panel-section" id="town-subpanel-buildings">
+                <div class="section-head section-head-wrap">
+                  <div class="section-title-row">
+                    <h3>Постройки</h3>
+                    <span class="count-tag" id="town-built-count">0</span>
+                    <div class="town-progress-track" aria-hidden="true">
+                      <div class="town-progress-fill" id="town-progress-fill"></div>
+                    </div>
+                  </div>
+                  <div class="section-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="town-build-all-btn" title="Возвести все доступные постройки без Грааля">Построить всё</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="town-build-all-grail-btn" title="Возвести все доступные постройки и Грааль">Всё + Грааль</button>
+                  </div>
+                </div>
+                <p class="section-hint">Изменения применяются сразу. Цепочки (Управа → Капитолий, Форт → Замок, Гильдия 1–5) переключаются в 1 клик.</p>
+
+                <!-- 3 Progressive Upgrade Chains -->
+                <div class="town-chains-grid" id="town-chains-grid"></div>
+
+                <!-- Unified Dwellings 1–7 (No / Base / Upg) -->
+                <div class="town-section-block" id="town-dwellings-block">
+                  <div class="town-bldg-group-title">Жилища существ (ур. 1–7)</div>
+                  <div class="town-dwellings-grid" id="town-dwellings-grid"></div>
+                </div>
+
+                <!-- Common, Special & Grail -->
+                <div id="town-buildings-groups" class="town-buildings-groups"></div>
+              </section>
+
+              <!-- Sub-panel: Garrison Army & Recruits -->
+              <div id="town-subpanel-army" hidden>
+                <section class="panel-section">
+                  <div class="section-head section-head-wrap">
+                    <div class="section-title-row">
+                      <h3>Войско в гарнизоне</h3>
+                      <span class="count-tag" id="town-army-count">0/7</span>
+                    </div>
+                    <div class="section-actions">
+                      <button type="button" class="btn btn-ghost-danger btn-sm" id="town-clear-army-btn" disabled>Очистить гарнизон</button>
+                    </div>
+                  </div>
+                  <div class="town-garrison-hero-note" id="town-garrison-hero-note" hidden>
+                    <span id="town-garrison-hero-note-text"></span>
+                    <button type="button" class="btn btn-secondary btn-sm" id="town-goto-garrison-hero-btn">Перейти к герою</button>
+                  </div>
+
+                  <div class="army-split" id="town-army-layout">
+                    <div class="slots-list" id="town-slots-list" role="listbox" aria-label="Слоты гарнизона"></div>
+                    <div class="inspector-box" id="town-slot-editor">
+                      <div class="inspector-head">
+                        <span class="inspector-title" id="town-slot-editor-title">Слот 1</span>
+                        <span class="inspector-selection" id="town-slot-selected-creature">Не выбрано</span>
+                      </div>
+                      <div class="search-field">
+                        <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                          <circle cx="7" cy="7" r="4.5"/>
+                          <path d="M10.5 10.5L13.75 13.75"/>
+                        </svg>
+                        <label for="town-creature-search" class="visually-hidden">Поиск существа для гарнизона</label>
+                        <input type="search" id="town-creature-search" class="input input-search" placeholder="Поиск существа или города…" autocomplete="off" spellcheck="false">
+                      </div>
+                      <div class="picker-list scroller" id="town-creature-picker-list" role="listbox" aria-label="Выбор существа для гарнизона"></div>
+                      <div class="qty-row">
+                        <div class="qty-input-wrap">
+                          <label for="town-slot-count" class="field-label">Кол-во</label>
+                          <input type="text" inputmode="numeric" id="town-slot-count" class="input num-input qty-input" value="30" maxlength="7">
+                        </div>
+                        <div class="qty-presets" role="group" aria-label="Быстрое количество">
+                          <button type="button" class="quick-pill" data-town-qty-op="add" data-town-qty-val="10">+10</button>
+                          <button type="button" class="quick-pill" data-town-qty-op="add" data-town-qty-val="100">+100</button>
+                          <button type="button" class="quick-pill" data-town-qty-op="mul" data-town-qty-val="2">×2</button>
+                          <button type="button" class="quick-pill" data-town-qty-op="set" data-town-qty-val="999">999</button>
+                        </div>
+                      </div>
+                      <div class="inspector-actions">
+                        <button type="button" class="btn btn-secondary btn-sm" id="town-apply-slot-btn">Применить слот</button>
+                        <button type="button" class="btn btn-ghost-danger btn-sm" id="town-clear-slot-btn">Очистить</button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="panel-section">
+                  <div class="section-head section-head-wrap">
+                    <div class="section-title-row">
+                      <h3>Доступный найм</h3>
+                    </div>
+                    <div class="section-actions">
+                      <button type="button" class="btn btn-secondary btn-sm town-rec-bulk" data-add="10" title="Прибавить 10 ко всем построенным жилищам">+10 ко всем</button>
+                      <button type="button" class="btn btn-secondary btn-sm town-rec-bulk" data-add="50" title="Прибавить 50 ко всем построенным жилищам">+50 ко всем</button>
+                      <button type="button" class="btn btn-secondary btn-sm town-rec-bulk" data-mult="2" title="Удвоить доступный найм во всех построенных жилищах">×2</button>
+                    </div>
+                  </div>
+                  <div class="town-recruits-grid" id="town-recruits-grid"></div>
+                </section>
+              </div>
+
+              <!-- Sub-panel: Heroes -->
+              <section class="panel-section" id="town-subpanel-heroes" hidden>
+                <div class="section-head section-head-wrap">
+                  <div class="section-title-row">
+                    <h3>Герои в замке</h3>
+                  </div>
+                  <div class="section-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="town-swap-heroes-btn" disabled title="Поменять местами гарнизонного и гостевого героя">Поменять местами</button>
+                  </div>
+                </div>
+
+                <div class="town-heroes-slots">
+                  <div class="town-hero-slot-card">
+                    <div class="town-hero-slot-label">В гарнизоне</div>
+                    <div class="town-hero-slot-body" id="town-garrison-hero-slot"></div>
+                  </div>
+                  <div class="town-hero-slot-card">
+                    <div class="town-hero-slot-label">У ворот (гость)</div>
+                    <div class="town-hero-slot-body" id="town-visiting-hero-slot"></div>
+                  </div>
+                </div>
+
+                <div class="town-move-hero-section">
+                  <div class="town-move-hero-head">
+                    <h4>Переместить своего героя</h4>
+                    <span class="section-hint" id="town-move-slot-hint"></span>
+                  </div>
+                  <div class="search-field town-hero-search-wrap" id="town-hero-search-wrap" hidden>
+                    <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                      <circle cx="7" cy="7" r="4.5"/>
+                      <path d="M10.5 10.5L13.75 13.75"/>
+                    </svg>
+                    <label for="town-hero-search" class="visually-hidden">Найти героя по имени</label>
+                    <input type="search" id="town-hero-search" class="input input-search" placeholder="Найти героя по имени…" autocomplete="off" spellcheck="false">
+                  </div>
+                  <div class="town-movable-heroes-list" id="town-movable-heroes-list"></div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <!-- ============================================================ -->
+          <!-- TAB 7: GRAIL & WORLD MAP                                     -->
+          <!-- ============================================================ -->
+          <div class="tab-panel scroller" id="panel-grail" role="tabpanel" hidden>
+            <section class="panel-section">
+              <div class="grail-summary" id="grail-hint-box">
+                <div class="grail-summary-main">
+                  <div class="grail-emblem" aria-hidden="true">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M10 2.5l2.2 4.6 5 .7-3.6 3.5.85 5L10 14l-4.45 2.3.85-5-3.6-3.5 5-.7L10 2.5z"/>
+                    </svg>
+                  </div>
+                  <div class="grail-coords-main">
+                    <div class="grail-coords-title" id="grail-coords-title">—</div>
+                    <div class="grail-coords-sub" id="grail-hero-hint">—</div>
+                    <div class="grail-chips" id="grail-chips"></div>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="grail-focus-btn">Подсветить Грааль</button>
+              </div>
+            </section>
+
+            <section class="panel-section">
+              <div class="grail-map-toolbar">
+                <div class="segmented segmented-sm" role="tablist" aria-label="Слой карты">
+                  <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" id="map-layer-0" data-layer="0">Наземный мир</button>
+                  <button type="button" class="seg-btn" role="tab" aria-selected="false" id="map-layer-1" data-layer="1">Подземелье</button>
+                </div>
+
+                <div class="grail-toggles">
+                  <label class="check-toggle"><input type="checkbox" id="map-show-towns" checked> <span>Города</span></label>
+                  <label class="check-toggle"><input type="checkbox" id="map-show-heroes" checked> <span>Герои</span></label>
+                  <label class="check-toggle"><input type="checkbox" id="map-show-grid"> <span>Сетка</span></label>
+                </div>
+              </div>
+
+              <div class="grail-map-layout">
+                <div class="grail-canvas-wrap">
+                  <canvas id="grail-map-canvas" width="372" height="372"></canvas>
+                </div>
+
+                <div class="grail-side">
+                  <div class="grail-info-card">
+                    <div class="grail-info-label">Клетка под курсором</div>
+                    <div class="grail-hover-val" id="grail-hover-info">Наведите курсор на карту…</div>
+                  </div>
+
+                  <div class="grail-info-card">
+                    <div class="grail-info-label">Обозначения</div>
+                    <ul class="grail-legend">
+                      <li><span class="leg-swatch leg-grail" aria-hidden="true">✕</span> Грааль (перекрестие)</li>
+                      <li><span class="leg-swatch leg-sel-hero" aria-hidden="true"></span> Выбранный герой</li>
+                      <li><span class="leg-swatch leg-hero" aria-hidden="true"></span> Остальные герои (клик — выбрать)</li>
+                      <li><span class="leg-swatch leg-town" aria-hidden="true"></span> Города</li>
+                    </ul>
+                  </div>
+
+                  <p class="grail-tip">
+                    Для раскопок встаньте героем точно на клетку Грааля с полным запасом хода и нажмите «Копать» в игре.
+                  </p>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- BOTTOM DESKTOP STATUS BAR -->
+    <footer class="statusbar" role="status" aria-live="polite">
+      <div class="status-left">
+        <span class="status-icon" id="status-badge" aria-hidden="true"></span>
+        <span id="status-text">Готово к работе.</span>
+      </div>
+      <div class="status-right" aria-hidden="true">
+        <span><kbd class="kbd-inline">Ctrl+S</kbd> применить</span>
+        <span class="status-sep">·</span>
+        <span>Клик по герою в игре обновляет отображение</span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
