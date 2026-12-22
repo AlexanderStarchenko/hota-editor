@@ -70,8 +70,12 @@ pip install -r requirements.txt
 ## Структура проекта
 
 ```text
-app.py              — локальный HTTP/1.1 сервер, REST API, кэширование и логирование
-memory_bridge.py    — чтение/запись памяти процесса h3hota (Win32 API)
+app.py              — точка входа, запуск окна Edge/Chrome, авто-прогрев и реэкспорт API
+app_config.py       — пути, константы и ротируемое логирование (app.log)
+http_server.py      — локальный HTTP/1.1 Keep-Alive сервер, Gzip, ETag/304, WebP-атласы
+backend.py          — контроллер EditorBackend (синхронизация, кэши, операции над памятью)
+h3_models.py        — смещения структур H3/HotA, dataclass-модели, таблица опыта, Win32-хелперы
+memory_bridge.py    — чтение/запись памяти процесса h3hota (HotABridge)
 game_data.py        — автопоиск игры и загрузка каталогов существ, навыков, заклинаний, артефактов и построек
 game_assets.py      — распаковка классических спрайтов и портретов в WebP-атласы (read-only)
 tests/              — модульные и интеграционные тесты (unittest)
@@ -79,6 +83,7 @@ tests/              — модульные и интеграционные те�
 ui/
   index.html        — разметка интерфейса
   styles.css        — стили, темы (dark/light), спрайт-атласы
+  js/constants.js   — константы, таблица опыта, SVG-иконки, геометрия атласов
   app.js            — логика UI, синхронизация, валидация
   logo.png          — логотип приложения
   favicon.ico       — иконка окна

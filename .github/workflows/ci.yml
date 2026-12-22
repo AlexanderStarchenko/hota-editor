@@ -24,10 +24,12 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Compile Python sources
-        run: python -m py_compile app.py memory_bridge.py game_data.py game_assets.py Запуск.pyw
+        run: python -m py_compile app_config.py h3_models.py memory_bridge.py backend.py http_server.py app.py game_data.py game_assets.py Запуск.pyw
 
       - name: Check JS syntax
-        run: node --check ui/app.js
+        run: |
+          node --check ui/js/constants.js
+          node --check ui/app.js
 
       - name: Run unit and integration tests
         run: python -m unittest discover -s tests -v
