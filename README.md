@@ -72,8 +72,10 @@ pip install -r requirements.txt
 ```text
 app.py              — локальный HTTP/1.1 сервер, REST API, кэширование и логирование
 memory_bridge.py    — чтение/запись памяти процесса h3hota (Win32 API)
-game_data.py        — загрузка каталогов существ, навыков, заклинаний, артефактов и построек
+game_data.py        — автопоиск игры и загрузка каталогов существ, навыков, заклинаний, артефактов и построек
 game_assets.py      — распаковка классических спрайтов и портретов в WebP-атласы (read-only)
+tests/              — модульные и интеграционные тесты (unittest)
+.github/workflows/  — CI-проверка на Windows (py_compile, node --check, unittest)
 ui/
   index.html        — разметка интерфейса
   styles.css        — стили, темы (dark/light), спрайт-атласы
@@ -81,6 +83,20 @@ ui/
   logo.png          — логотип приложения
   favicon.ico       — иконка окна
 Запуск.pyw / .bat   — удобные скрипты запуска на Windows
+```
+
+---
+
+## Поиск папки с игрой
+
+Папка игры определяется автоматически (переменная окружения `HOTA_GAME_DIR` → `"game_dir"` в `settings.json` → стандартные пути на дисках `C:`–`G:` → реестр Windows). Если игра установлена в нестандартном месте, задайте `HOTA_GAME_DIR` или добавьте `"game_dir": "D:\\Games\\Heroes3 HoTA"` в `settings.json`.
+
+---
+
+## Тестирование
+
+```powershell
+python -m unittest discover -s tests -v
 ```
 
 ---

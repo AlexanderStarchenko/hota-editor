@@ -13,6 +13,118 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 DEFAULT_GAME_DIR = r"C:\Games\Heroes3 HoTA"
+_COMMON_GAME_RELPATHS: tuple[str, ...] = (
+    os.path.join("Games", "Heroes3 HoTA"),
+    os.path.join("Games", "Heroes 3 HotA"),
+    os.path.join("Games", "HoMM 3 HotA"),
+    os.path.join("Games", "HoMM3_HotA"),
+    "Heroes3 HoTA",
+    "Heroes 3 HotA",
+    os.path.join("Program Files (x86)", "GOG Galaxy", "Games", "HoMM 3 Complete"),
+    os.path.join("Program Files", "GOG Galaxy", "Games", "HoMM 3 Complete"),
+    os.path.join("GOG Games", "HoMM 3 Complete"),
+)
+
+
+def is_valid_game_dir(path: str | None) -> bool:
+    """Return True if path looks like a Heroes III / HotA installation directory."""
+    if not path or not os.path.isdir(path):
+        return False
+    return (
+        os.path.isfile(os.path.join(path, "HotA.dat"))
+        or os.path.isfile(os.path.join(path, "Data", "H3bitmap.lod"))
+        or os.path.isfile(os.path.join(path, "Data", "HotA_lng.lod"))
+    )
+
+
+def _registry_game_dir_candidates() -> list[str]:
+    """Query Windows registry for Heroes III / HotA install paths (best-effort)."""
+    if os.name != "nt":
+        return []
+    found: list[str] = []
+    try:
+        import winreg
+    except ImportError:
+        return found
+
+    keys = (
+        (winreg.HKEY_CURRENT_USER, r"Software\New World Computing\Heroes of Might and Magic III\1.0", "AppPath"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\New World Computing\Heroes of Might and Magic III\1.0", "AppPath"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\New World Computing\Heroes of Might and Magic III\1.0", "AppPath"),
+    )
+    for hive, subkey, val_name in keys:
+        try:
+            with winreg.OpenKey(hive, subkey) as k:
+                val, _ = winreg.QueryValueEx(k, val_name)
+                if isinstance(val, str) and val.strip():
+                    found.append(val.strip())
+        except OSError:
+            continue
+
+    uninstall_roots = (
+        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+    )
+    for hive, root_path in uninstall_roots:
+        try:
+            with winreg.OpenKey(hive, root_path) as root:
+                count = winreg.QueryInfoKey(root)[0]
+                for i in range(count):
+                    try:
+                        name = winreg.EnumKey(root, i)
+                        with winreg.OpenKey(root, name) as entry:
+                            disp = ""
+                            try:
+                                disp, _ = winreg.QueryValueEx(entry, "DisplayName")
+                            except OSError:
+                                pass
+                            disp_low = str(disp).lower()
+                            if "horn of the abyss" not in disp_low and "hota" not in disp_low and "heroes of might and magic" not in disp_low:
+                                continue
+                            loc, _ = winreg.QueryValueEx(entry, "InstallLocation")
+                            if isinstance(loc, str) and loc.strip():
+                                found.append(loc.strip().strip('"'))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return found
+
+
+def detect_game_dir(configured_dir: str | None = None) -> str:
+    """Resolve the Heroes III: HotA directory without relying on a hardcoded path.
+
+    Priority: explicit `configured_dir` -> `HOTA_GAME_DIR` env var -> default path ->
+    common drive paths -> Windows registry -> `DEFAULT_GAME_DIR` fallback.
+    """
+    candidates: list[str] = []
+    if configured_dir:
+        candidates.append(configured_dir.strip())
+    env_dir = os.environ.get("HOTA_GAME_DIR", "").strip()
+    if env_dir:
+        candidates.append(env_dir)
+    candidates.append(DEFAULT_GAME_DIR)
+
+    for cand in candidates:
+        if is_valid_game_dir(cand):
+            return os.path.normpath(cand)
+
+    if os.name == "nt":
+        for drive in ("C:", "D:", "E:", "F:", "G:"):
+            root = drive + "\\"
+            if not os.path.isdir(root):
+                continue
+            for rel in _COMMON_GAME_RELPATHS:
+                cand = os.path.join(root, rel)
+                if is_valid_game_dir(cand):
+                    return os.path.normpath(cand)
+
+    for cand in _registry_game_dir_candidates():
+        if is_valid_game_dir(cand):
+            return os.path.normpath(cand)
+
+    return configured_dir.strip() if configured_dir and configured_dir.strip() else DEFAULT_GAME_DIR
 CATALOG_CACHE_VERSION = 1
 _CATALOG_SOURCE_RELPATHS: tuple[str, ...] = (
     os.path.join("Data", "HotA_lng.lod"),

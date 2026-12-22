@@ -17,7 +17,6 @@ import tempfile
 import threading
 import time
 import traceback
-import webbrowser
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,11 +29,11 @@ if APP_DIR not in sys.path:
 from game_data import (  # noqa: E402
     Artifact,
     Creature,
-    DEFAULT_GAME_DIR,
     SecondarySkill,
     Spell,
     TOWN_NAMES,
     TownBuilding,
+    detect_game_dir,
     load_full_catalog,
 )
 from memory_bridge import (  # noqa: E402
@@ -66,6 +65,9 @@ UI_DIR = os.path.join(APP_DIR, "ui")
 _UI_DIR_REAL = os.path.realpath(UI_DIR)
 ASSETS_DIR = os.path.join(APP_DIR, "assets_cache")
 ASSET_CATEGORIES = frozenset({"heroes", "creatures", "artifacts", "spells", "skills", "resources", "towns"})
+EXPECTED_ASSETS_VERSION = 4  # Must match game_assets.ASSETS_VERSION
+PREFERRED_PORTS = tuple(range(47831, 47841))
+STARTUP_PREWARM_TTL_SECONDS = 3.0
 CACHE_PATH = os.path.join(APP_DIR, "creatures_cache.json")
 CATALOG_CACHE_PATH = os.path.join(APP_DIR, "catalog_cache.json")
 SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
@@ -141,10 +143,11 @@ class EditorBackend:
     ) -> None:
         self.lock = threading.Lock()
         self.bridge = bridge or HotABridge()
+        self.game_dir: str = detect_game_dir(self._load_saved_game_dir())
 
         if creatures is None or skills is None or spells is None or artifacts is None or town_buildings is None:
             catalog = load_full_catalog(
-                DEFAULT_GAME_DIR,
+                self.game_dir,
                 cache_path=CATALOG_CACHE_PATH,
                 creatures_cache_path=CACHE_PATH,
             )
@@ -195,6 +198,9 @@ class EditorBackend:
         self._atlas_cache: dict[str, tuple[bytes, str]] = {}
         self._last_sync_raw_digest: bytes | None = None
         self._last_sync_rev: str | None = None
+        self._prewarm_result: dict[str, Any] | None = None
+        self._prewarm_timestamp: float = 0.0
+        self._prewarm_generation: int = 0
         self.stop_event = threading.Event()
         self.theme: str | None = self._load_saved_theme()
         self._last_sync_summary: tuple[int, int] | None = None
@@ -279,9 +285,25 @@ class EditorBackend:
             self._atlas_cache[category] = (raw, etag)
         return raw, etag
 
+    def _clear_prewarm_locked(self) -> None:
+        self._prewarm_result = None
+        self._prewarm_timestamp = 0.0
+        self._prewarm_generation += 1
+
     def invalidate_sync_cache(self) -> None:
         self._last_sync_raw_digest = None
         self._last_sync_rev = None
+        self._clear_prewarm_locked()
+
+    @staticmethod
+    def _load_saved_game_dir() -> str | None:
+        try:
+            with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            game_dir = data.get("game_dir")
+            return game_dir.strip() if isinstance(game_dir, str) and game_dir.strip() else None
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
 
     @staticmethod
     def _load_saved_theme() -> str | None:
@@ -934,8 +956,38 @@ class EditorBackend:
             **self._catalog_payload,
         }
 
-    def refresh(self) -> dict[str, Any]:
+    def start_startup_prewarm(self) -> threading.Thread:
+        """Warm initial refresh snapshot in a background thread while the browser opens."""
         with self.lock:
+            gen = self._prewarm_generation
+
+        def _worker() -> None:
+            try:
+                with self.lock:
+                    if self.stop_event.is_set() or self._prewarm_generation != gen:
+                        return
+                    res = self._refresh_locked()
+                    if not self.stop_event.is_set() and self._prewarm_generation == gen:
+                        self._prewarm_result = res
+                        self._prewarm_timestamp = time.monotonic()
+            except Exception:
+                logger.exception("[PREWARM] Background startup refresh failed")
+
+        thread = threading.Thread(target=_worker, name="startup-prewarm", daemon=True)
+        thread.start()
+        return thread
+
+    def refresh(self, *, consume_prewarm: bool = False) -> dict[str, Any]:
+        with self.lock:
+            prewarmed = self._prewarm_result
+            prewarm_ts = self._prewarm_timestamp
+            self._clear_prewarm_locked()
+            if (
+                consume_prewarm
+                and prewarmed is not None
+                and (time.monotonic() - prewarm_ts) <= STARTUP_PREWARM_TTL_SECONDS
+            ):
+                return prewarmed
             return self._refresh_locked()
 
     def sync_state(self, *, since_rev: str | None = None) -> dict[str, Any]:
@@ -1910,10 +1962,25 @@ class EditorRequestHandler(BaseHTTPRequestHandler):
                 logger.info("[ACTION] POST %s payload=%s -> ok", route, _compact_log_data(body))
                 self._send_json(HTTPStatus.OK, res)
             elif route == "/api/refresh":
-                self._drain_request_body()
-                res = self.backend.refresh()
+                consume_prewarm = False
+                if self.headers.get("Transfer-Encoding"):
+                    body = self._read_json_body()
+                else:
+                    raw_len = self.headers.get("Content-Length", "0").strip() or "0"
+                    try:
+                        length = int(raw_len)
+                    except ValueError as exc:
+                        self.close_connection = True
+                        raise ValueError("Некорректный заголовок Content-Length.") from exc
+                    if length < 0 or length > MAX_JSON_BODY_BYTES:
+                        body = self._read_json_body()
+                    elif length > 0:
+                        body = self._read_json_body()
+                        consume_prewarm = body.get("startup") is True
+                res = self.backend.refresh(consume_prewarm=consume_prewarm)
                 logger.info(
-                    "[REFRESH] connected=%s active_player=%s heroes=%s players=%s msg=%s",
+                    "[REFRESH] startup=%s connected=%s active_player=%s heroes=%s players=%s msg=%s",
+                    consume_prewarm,
                     res.get("connected"),
                     res.get("active_player"),
                     len(res.get("heroes") or []),
@@ -2060,6 +2127,8 @@ class EditorHTTPServer(ThreadingHTTPServer):
     """ThreadingHTTPServer with TCP_NODELAY and structured error logging."""
 
     daemon_threads = True
+    # On Windows SO_REUSEADDR allows double-binding an actively listening port; disable it so fallback works.
+    allow_reuse_address = os.name != "nt"
 
     def get_request(self):
         sock, addr = super().get_request()
@@ -2092,6 +2161,32 @@ def create_server(
     return server, active_backend
 
 
+def create_preferred_server(
+    backend: EditorBackend | None = None,
+    ports: tuple[int, ...] = PREFERRED_PORTS,
+) -> tuple[ThreadingHTTPServer, EditorBackend]:
+    """Bind the first free preferred localhost port (preserving browser cache), falling back to ephemeral."""
+    active_backend = backend or EditorBackend()
+    handler = partial(EditorRequestHandler, backend=active_backend)
+    for port in ports:
+        try:
+            server = EditorHTTPServer(("127.0.0.1", port), handler)
+            return server, active_backend
+        except OSError:
+            continue
+    return create_server(backend=active_backend, port=0)
+
+
+def _assets_cache_ready(
+    assets_dir: str = ASSETS_DIR,
+    version: int = EXPECTED_ASSETS_VERSION,
+) -> bool:
+    sentinel = os.path.join(assets_dir, f".v{version}.ready")
+    if not os.path.isfile(sentinel):
+        return False
+    return all(os.path.isfile(os.path.join(assets_dir, f"{cat}.webp")) for cat in ASSET_CATEGORIES)
+
+
 def _find_app_browser() -> str | None:
     for path in BROWSER_CANDIDATES:
         if os.path.isfile(path):
@@ -2102,6 +2197,8 @@ def _find_app_browser() -> str | None:
 def _launch_app_window(url: str) -> subprocess.Popen | None:
     browser = _find_app_browser()
     if not browser:
+        import webbrowser
+
         webbrowser.open(url)
         return None
 
@@ -2115,11 +2212,19 @@ def _launch_app_window(url: str) -> subprocess.Popen | None:
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-background-mode",
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-default-apps",
+        "--no-proxy-server",
     ]
     try:
         return subprocess.Popen(cmd)
     except OSError as exc:
         logger.warning("[BROWSER] Failed to launch %s: %s; falling back to default browser", browser, exc)
+        import webbrowser
+
         webbrowser.open(url)
         return None
 
@@ -2145,7 +2250,7 @@ def _install_exception_hooks() -> None:
 
 def main() -> None:
     _install_exception_hooks()
-    server, backend = create_server()
+    server, backend = create_preferred_server()
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}/"
     logger.info(
@@ -2159,21 +2264,23 @@ def main() -> None:
         len(backend.artifacts),
     )
 
-    try:
-        from game_assets import ensure_assets_extracted
-        res = ensure_assets_extracted()
-        status = res.get("status")
-        if status == "extracted":
-            logger.info("[ASSETS] Extracted game sprites: %s", res.get("counts"))
-        elif status != "cached":
-            logger.warning("[ASSETS] Sprite atlas status=%s counts=%s", status, res.get("counts"))
-    except Exception:
-        logger.exception("[ASSETS] Failed to extract game sprites (continuing without icons)")
+    if not _assets_cache_ready():
+        try:
+            from game_assets import ensure_assets_extracted
+            res = ensure_assets_extracted(game_dir=backend.game_dir)
+            status = res.get("status")
+            if status == "extracted":
+                logger.info("[ASSETS] Extracted game sprites: %s", res.get("counts"))
+            elif status != "cached":
+                logger.warning("[ASSETS] Sprite atlas status=%s counts=%s", status, res.get("counts"))
+        except Exception:
+            logger.exception("[ASSETS] Failed to extract game sprites (continuing without icons)")
 
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
 
     browser_proc = _launch_app_window(url)
+    backend.start_startup_prewarm()
     start_time = time.monotonic()
     exit_reason = "unknown"
 

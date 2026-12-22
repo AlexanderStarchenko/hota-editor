@@ -3333,7 +3333,7 @@
     }
   }
 
-  async function refreshAll({ silent = false } = {}) {
+  async function refreshAll({ silent = false, startup = false } = {}) {
     if (state.isRefreshing) {
       if (!silent) state.pendingManualRefresh = true;
       return;
@@ -3346,7 +3346,10 @@
       els.emptyRefreshBtn.textContent = "Подключение…";
     }
     try {
-      const data = await api("/api/refresh", { method: "POST" });
+      const reqOpts = startup
+        ? { method: "POST", body: JSON.stringify({ startup: true }) }
+        : { method: "POST" };
+      const data = await api("/api/refresh", reqOpts);
       applyFullRefreshData(data, { silent });
     } catch (err) {
       handleConnectionError(err);
@@ -6149,8 +6152,8 @@
   // Initial status icon
   els.statusBadge.innerHTML = ICONS.info;
 
-  // SSE lifecycle + auto sync
-  const eventSource = typeof EventSource !== "undefined" ? new EventSource("/api/events") : null;
+  // SSE lifecycle + auto sync (opened after initial refresh fetch is dispatched)
+  let eventSource = null;
 
   function sendKeepalivePing() {
     state.lastApiTouchAt = Date.now();
@@ -6180,6 +6183,7 @@
     cancelGrailPing();
     if (eventSource) {
       eventSource.close();
+      eventSource = null;
     }
     if (navigator.sendBeacon) {
       navigator.sendBeacon("/api/closing", "{}");
@@ -6206,5 +6210,6 @@
     triggerLifecycleSync({ fromFocus: false });
   }, 2000);
 
-  refreshAll();
+  refreshAll({ startup: true });
+  eventSource = typeof EventSource !== "undefined" ? new EventSource("/api/events") : null;
 })();
