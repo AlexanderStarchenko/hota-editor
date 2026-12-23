@@ -410,6 +410,18 @@ select:focus-visible {
   color: var(--text-primary);
 }
 
+.btn-accent-soft {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.btn-accent-soft:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
 .btn-ghost {
   background: transparent;
   border-color: transparent;
@@ -595,6 +607,19 @@ select:focus-visible {
   font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.count-tag.is-warn {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.count-tag.is-err {
+  background: var(--err-soft);
+  border-color: var(--err-border);
+  color: var(--err-text);
 }
 
 .dirty-pill {
@@ -1376,6 +1401,18 @@ select:focus-visible {
   gap: 8px;
 }
 
+.inspector-head > div:first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+.inspector-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .inspector-title {
   font-size: 12px;
   font-weight: 700;
@@ -1622,6 +1659,33 @@ select:focus-visible {
   color: var(--err-text);
 }
 
+.icon-action-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.1s ease, color 0.1s ease, border-color 0.1s ease;
+}
+
+.icon-action-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.icon-action-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
 .skill-add-controls {
   display: inline-flex;
   align-items: center;
@@ -1772,6 +1836,54 @@ select:focus-visible {
   contain: layout style;
 }
 
+.spell-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 38px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-chrome);
+  border: 1px solid var(--border-hairline);
+  flex-wrap: wrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.spell-batch-bar.is-filtered {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.spell-batch-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.spell-batch-summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spell-batch-bar.is-filtered .spell-batch-summary {
+  color: var(--text-primary);
+}
+
+.spell-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
 .spell-card {
   position: relative;
   display: flex;
@@ -1779,6 +1891,7 @@ select:focus-visible {
   justify-content: space-between;
   gap: 5px;
   min-height: 40px;
+  flex-shrink: 0;
   padding: 7px 7px 7px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
@@ -1872,6 +1985,57 @@ select:focus-visible {
 /* ============================================================ */
 /* TAB 4: ARTIFACTS & BACKPACK                                  */
 /* ============================================================ */
+.art-transfer-section {
+  padding: 8px 10px;
+  background: var(--bg-chrome);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.art-transfer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.art-transfer-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.art-transfer-label-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.art-transfer-icon {
+  color: var(--accent);
+}
+
+.art-transfer-select {
+  width: auto;
+  min-width: 200px;
+  max-width: 290px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12.25px;
+}
+
+.art-transfer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .artifacts-split {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.95fr);
@@ -2001,6 +2165,7 @@ select:focus-visible {
   justify-content: space-between;
   gap: 6px;
   min-height: 36px;
+  flex-shrink: 0;
   padding: 5px 6px 5px 9px;
   background: var(--bg-raised);
   border: 1px solid var(--border-hairline);
@@ -2014,6 +2179,13 @@ select:focus-visible {
   white-space: nowrap;
   font-size: 12px;
   font-weight: 500;
+}
+
+.backpack-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* ============================================================ */
@@ -2452,6 +2624,15 @@ select:focus-visible {
 /* ============================================================ */
 /* RESPONSIVE BREAKPOINTS                                       */
 /* ============================================================ */
+@media (max-width: 1080px) {
+  .hero-params-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .stat-tile-linked {
+    grid-column: span 2;
+  }
+}
+
 @media (max-width: 980px) {
   .workspace {
     grid-template-columns: 192px minmax(0, 1fr);
@@ -2472,14 +2653,11 @@ select:focus-visible {
   .tabs-divider {
     margin: 0 2px;
   }
-  .hero-params-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .resources-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .stat-tile-linked {
-    grid-column: span 2;
+  .sec-skills-list {
+    grid-template-columns: 1fr;
   }
   .army-split,
   .artifacts-split,
@@ -2491,6 +2669,14 @@ select:focus-visible {
   }
   .inspector-sticky {
     position: static;
+  }
+  .art-transfer-select {
+    flex: 1 1 170px;
+    min-width: 150px;
+    max-width: 100%;
+  }
+  .spell-batch-summary {
+    white-space: normal;
   }
   .status-right {
     display: none;
@@ -2515,7 +2701,6 @@ select:focus-visible {
   }
   .primary-skills-grid,
   .hero-params-grid,
-  .sec-skills-list,
   .slot-group-grid,
   .backpack-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3294,8 +3479,8 @@ select:focus-visible {
 }
 
 .sprite-heroes {
-  background-image: url("/assets/heroes.webp");
-  background-size: 1600% 1000%;
+  background-image: url("/assets/heroes.webp?v=5");
+  background-size: 1600% 1400%;
 }
 
 .sprite-creatures {
@@ -3304,8 +3489,8 @@ select:focus-visible {
 }
 
 .sprite-artifacts {
-  background-image: url("/assets/artifacts.webp");
-  background-size: 1600% 1000%;
+  background-image: url("/assets/artifacts.webp?v=6");
+  background-size: 1600% 1100%;
 }
 
 .sprite-spells {

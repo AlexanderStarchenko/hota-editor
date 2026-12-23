@@ -435,6 +435,11 @@ class EditorRequestHandler(BaseHTTPRequestHandler):
                 res = self.backend.remove_backpack_artifact(body)
                 logger.info("[ACTION] POST %s payload=%s -> ok", route, _compact_log_data(body))
                 self._send_json(HTTPStatus.OK, res)
+            elif route == "/api/artifact/transfer":
+                body = self._read_json_body()
+                res = self.backend.transfer_artifact(body)
+                logger.info("[ACTION] POST %s payload=%s -> ok", route, _compact_log_data(body))
+                self._send_json(HTTPStatus.OK, res)
             elif route == "/api/resources":
                 body = self._read_json_body()
                 res = self.backend.set_resources(body)

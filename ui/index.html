@@ -20,7 +20,7 @@
     })();
   </script>
   <link rel="stylesheet" href="/styles.css">
-  <link rel="preload" as="image" type="image/webp" href="/assets/heroes.webp">
+  <link rel="preload" as="image" type="image/webp" href="/assets/heroes.webp?v=5">
   <link rel="preload" as="image" type="image/webp" href="/assets/creatures.webp">
   <script src="/js/constants.js" defer></script>
   <script src="/app.js" defer></script>
@@ -544,6 +544,7 @@
                   <button type="button" class="seg-btn" data-level="3">3</button>
                   <button type="button" class="seg-btn" data-level="4">4</button>
                   <button type="button" class="seg-btn" data-level="5">5</button>
+                  <button type="button" class="seg-btn" data-level="1-3" title="Заклинания 1–3 уровня">1–3</button>
                 </div>
 
                 <button type="button" class="toggle-chip" id="spell-adv-only-btn" aria-pressed="false" title="Фильтр: показать только походные заклинания">
@@ -555,6 +556,18 @@
                 </button>
               </div>
 
+              <div class="spell-batch-bar" id="spell-batch-bar" aria-live="polite">
+                <div class="spell-batch-info">
+                  <span class="spell-batch-summary" id="spell-batch-summary"></span>
+                </div>
+                <div class="spell-batch-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="learn-lvl13-spells-btn" title="Выучить все заклинания 1–3 уровня">+ 1–3 ур. (0)</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="learn-lvl14-spells-btn" title="Выучить все заклинания 1–4 уровня">+ 1–4 ур. (0)</button>
+                  <button type="button" class="btn btn-secondary btn-sm btn-accent-soft" id="learn-filtered-spells-btn" hidden title="Выучить все показанные заклинания">+ Выучить показанные (0)</button>
+                  <button type="button" class="btn btn-ghost-danger btn-sm" id="forget-filtered-spells-btn" hidden title="Убрать все показанные изученные заклинания">Убрать показанные (0)</button>
+                </div>
+              </div>
+
               <div class="spells-grid" id="spells-grid"></div>
             </section>
           </div>
@@ -563,6 +576,29 @@
           <!-- TAB 4: ARTIFACTS (GROUPED SLOTS + 1-CLICK EQUIP + BACKPACK)  -->
           <!-- ============================================================ -->
           <div class="tab-panel scroller" id="panel-artifacts" role="tabpanel" hidden>
+            <section class="panel-section art-transfer-section" aria-label="Передача артефактов между героями">
+              <div class="art-transfer-bar">
+                <div class="art-transfer-left">
+                  <span class="art-transfer-label-wrap">
+                    <svg class="icon art-transfer-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 8h10"/>
+                      <path d="M9 4l4 4-4 4"/>
+                    </svg>
+                    <label for="art-transfer-target" class="field-label">Передать герою</label>
+                  </span>
+                  <select id="art-transfer-target" class="input art-transfer-select" aria-label="Герой-получатель"></select>
+                  <span class="count-tag" id="art-transfer-bp-tag">Рюкзак: 0 / 64</span>
+                  <button type="button" class="btn btn-ghost btn-sm" id="art-transfer-jump-btn" title="Переключиться на героя-получателя">Открыть →</button>
+                </div>
+                <div class="art-transfer-right">
+                  <div class="segmented segmented-sm" id="art-transfer-mode" role="group" aria-label="Куда передать артефакт">
+                    <button type="button" class="seg-btn is-active" data-mode="auto" aria-pressed="true" title="Надеть в свободный слот или положить в рюкзак">Авто</button>
+                    <button type="button" class="seg-btn" data-mode="backpack" aria-pressed="false" title="Всегда класть в рюкзак получателя">В рюкзак</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
             <section class="panel-section">
               <div class="section-head">
                 <div class="section-title-row">
@@ -583,7 +619,10 @@
                       <span class="inspector-title" id="art-slot-title">Слот: Голова</span>
                       <div class="inspector-current-val" id="art-slot-current">Пусто</div>
                     </div>
-                    <button type="button" class="btn btn-ghost-danger btn-sm" id="unequip-art-btn">Снять</button>
+                    <div class="inspector-head-actions">
+                      <button type="button" class="btn btn-secondary btn-sm" id="transfer-art-btn" title="Передать надетый артефакт выбранному герою">Передать</button>
+                      <button type="button" class="btn btn-ghost-danger btn-sm" id="unequip-art-btn">Снять</button>
+                    </div>
                   </div>
 
                   <div class="lock-banner" id="art-slot-lock-msg" hidden>
@@ -609,12 +648,16 @@
             </section>
 
             <section class="panel-section">
-              <div class="section-head">
+              <div class="section-head section-head-wrap">
                 <div class="section-title-row">
                   <h3>Рюкзак героя</h3>
                   <span class="count-tag" id="backpack-count">0 / 64</span>
+                  <span class="section-hint">Нажмите на предмет слева, чтобы сразу положить в рюкзак</span>
                 </div>
-                <span class="section-hint">Нажмите на предмет слева, чтобы сразу положить в рюкзак</span>
+                <div class="section-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="transfer-dups-bp-btn">Передать дубликаты</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="transfer-all-bp-btn">Передать весь рюкзак</button>
+                </div>
               </div>
 
               <div class="backpack-split">

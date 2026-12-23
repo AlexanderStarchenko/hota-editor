@@ -15,7 +15,7 @@ ASSETS_DIR = os.path.join(APP_DIR, "assets_cache")
 ASSET_CATEGORIES = frozenset(
     {"heroes", "creatures", "artifacts", "spells", "skills", "resources", "towns"}
 )
-EXPECTED_ASSETS_VERSION = 4  # Must match game_assets.ASSETS_VERSION
+EXPECTED_ASSETS_VERSION = 6  # Must match game_assets.ASSETS_VERSION
 PREFERRED_PORTS = tuple(range(47831, 47841))
 STARTUP_PREWARM_TTL_SECONDS = 3.0
 CACHE_PATH = os.path.join(APP_DIR, "creatures_cache.json")

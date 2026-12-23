@@ -33,6 +33,7 @@ from game_data import (
 )
 from memory_bridge import (
     BODY_SLOT_NAMES,
+    COMBO_ARTIFACT_IDS,
     GrailInfo,
     HeroData,
     HotABridge,
@@ -40,6 +41,7 @@ from memory_bridge import (
     MAX_EXPERIENCE,
     MAX_XP_LEVEL,
     MapSnapshot,
+    NON_TRANSFERABLE_ARTIFACT_IDS,
     PLAYER_COLORS,
     PlayerData,
     RESOURCE_NAMES,
@@ -50,6 +52,7 @@ from memory_bridge import (
     TERRAIN_NAMES,
     TownData,
     TownMapMarker,
+    WAR_MACHINE_ARTIFACT_IDS,
     compute_locked_body_slots,
     is_body_slot_locked,
     level_for_xp,
@@ -517,6 +520,7 @@ class EditorBackend:
             "army": army,
             "sec_skills": sec_skills,
             "has_spellbook": has_spellbook,
+            "has_locked_slots": bool(any(locked_flags)),
             "learned_spells": learned_spells,
             "available_spells": available_spells,
             "body_artifacts": body_artifacts,
@@ -1226,7 +1230,7 @@ class EditorBackend:
             action = str(payload.get("action", "toggle"))
 
             current: HeroData | None = None
-            if action == "set_adventure" or hero_index not in self.snapshots:
+            if action in ("set_adventure", "batch_add", "batch_remove") or hero_index not in self.snapshots:
                 current = self.bridge.get_hero(hero_index)
                 if current is None:
                     raise RuntimeError("Герой не найден в памяти.")
@@ -1253,6 +1257,44 @@ class EditorBackend:
                 merged = sorted(set(adv_ids) | {i for i, v in enumerate(current.learned_spells) if v})
                 self.bridge.set_spells(hero_index, spell_ids=merged, ensure_spellbook=True)
                 msg = "Добавлены все походные заклинания."
+            elif action in ("batch_add", "batch_remove"):
+                assert current is not None
+                raw_ids = payload.get("spell_ids")
+                if not isinstance(raw_ids, list) or not raw_ids:
+                    raise ValueError("Выберите хотя бы одно заклинание.")
+                target_ids: set[int] = set()
+                for raw_sid in raw_ids:
+                    if isinstance(raw_sid, bool):
+                        raise ValueError(f"Недопустимый ID заклинания: {raw_sid}.")
+                    sid = int(raw_sid)
+                    if not (0 <= sid < SPELL_SLOT_COUNT):
+                        raise ValueError(f"Недопустимый ID заклинания: {sid}.")
+                    if self.spells_by_id and sid not in self.spells_by_id:
+                        raise ValueError(f"Неизвестное заклинание #{sid}.")
+                    target_ids.add(sid)
+                cur_learned = {i for i, v in enumerate(current.learned_spells) if v}
+                if action == "batch_add":
+                    had_spellbook = (
+                        len(current.body_artifacts) > SPELLBOOK_SLOT
+                        and current.body_artifacts[SPELLBOOK_SLOT][0] == SPELLBOOK_ARTIFACT_ID
+                    )
+                    added_count = len(target_ids - cur_learned)
+                    merged = sorted(cur_learned | target_ids)
+                    self.bridge.set_spells(hero_index, spell_ids=merged, ensure_spellbook=True)
+                    if added_count > 0:
+                        msg = f"Изучено заклинаний: +{added_count}."
+                    elif not had_spellbook:
+                        msg = "Книга заклинаний выдана (выбранные заклинания уже изучены)."
+                    else:
+                        msg = "Все выбранные заклинания уже изучены."
+                else:
+                    removed_count = len(cur_learned & target_ids)
+                    remaining = sorted(cur_learned - target_ids)
+                    self.bridge.set_spells(hero_index, spell_ids=remaining, ensure_spellbook=False)
+                    if removed_count > 0:
+                        msg = f"Убрано заклинаний: {removed_count}."
+                    else:
+                        msg = "Среди выбранных нет изученных заклинаний."
             elif action == "clear":
                 self.bridge.set_spells(hero_index, spell_ids=[], ensure_spellbook=False)
                 msg = "Книга заклинаний очищена."
@@ -1327,6 +1369,105 @@ class EditorBackend:
 
             self.bridge.remove_backpack_artifact(hero_index, bp_index)
             return self._hero_response(hero_index, "Артефакт убран из рюкзака.")
+
+    def transfer_artifact(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            self._ensure_live_session()
+            from_hero_index = int(payload["from_hero_index"])
+            to_hero_index = int(payload["to_hero_index"])
+            source_type = str(payload.get("source_type", "")).strip()
+            source_index = int(payload.get("source_index", 0))
+            target_mode = str(payload.get("target_mode", "auto")).strip() or "auto"
+            expected_artifact_id = (
+                int(payload["expected_artifact_id"])
+                if payload.get("expected_artifact_id") is not None
+                else None
+            )
+            expected_subtype = (
+                int(payload["expected_subtype"])
+                if payload.get("expected_subtype") is not None
+                else None
+            )
+
+            if from_hero_index == to_hero_index:
+                raise ValueError("Нельзя передать артефакт тому же самому герою.")
+
+            self._ensure_hero_snapshot(from_hero_index)
+            self._ensure_hero_snapshot(to_hero_index)
+
+            allowed_slots: list[int] | None = None
+            if source_type in ("body", "backpack"):
+                src = self.bridge.get_hero(from_hero_index)
+                if src is None:
+                    raise RuntimeError("Герой-отправитель не найден в памяти.")
+                aid = -1
+                if source_type == "body" and 0 <= source_index < len(src.body_artifacts):
+                    aid = src.body_artifacts[source_index][0]
+                elif source_type == "backpack" and 0 <= source_index < len(src.backpack_artifacts):
+                    aid = src.backpack_artifacts[source_index][0]
+                if aid >= 0:
+                    art = self.artifacts_by_id.get(aid)
+                    if art is not None:
+                        allowed_slots = list(art.allowed_slots)
+                    elif source_type == "body":
+                        allowed_slots = [source_index]
+                    else:
+                        allowed_slots = []
+
+            res = self.bridge.transfer_artifact(
+                from_hero_index,
+                to_hero_index,
+                source_type=source_type,
+                source_index=source_index,
+                target_mode=target_mode,
+                allowed_slots=allowed_slots,
+                expected_artifact_id=expected_artifact_id,
+                expected_subtype=expected_subtype,
+            )
+
+            self.invalidate_sync_cache()
+            updated_from = self.bridge.get_hero(from_hero_index)
+            updated_to = self.bridge.get_hero(to_hero_index)
+            if updated_from is not None:
+                self._last_heroes_by_id[updated_from.hero_id] = updated_from
+            if updated_to is not None:
+                self._last_heroes_by_id[updated_to.hero_id] = updated_to
+            active_player = self.bridge.get_active_player()
+
+            dst_name = updated_to.name if updated_to else f"Герой #{to_hero_index}"
+            if source_type == "backpack_all":
+                msg = (
+                    f"Передано артефактов из рюкзака ({res['transferred_count']}) "
+                    f"герою {dst_name} (рюкзак)."
+                )
+            elif source_type == "backpack_duplicates":
+                msg = (
+                    f"Передано дубликатов ({res['transferred_count']}) "
+                    f"герою {dst_name} (рюкзак)."
+                )
+            else:
+                art_name = self._format_artifact_name(res["artifact_id"], res["subtype"])
+                if res["destination"] == "body" and res["target_slot"] is not None:
+                    slot_idx = res["target_slot"]
+                    slot_name = (
+                        BODY_SLOT_NAMES[slot_idx]
+                        if 0 <= slot_idx < len(BODY_SLOT_NAMES)
+                        else f"Слот {slot_idx + 1}"
+                    )
+                    dest_label = f"слот «{slot_name}»"
+                else:
+                    dest_label = "рюкзак"
+                msg = f"«{art_name}» передан герою {dst_name} ({dest_label})."
+
+            return {
+                "ok": True,
+                "message": msg,
+                "from_hero": self._serialize_hero(updated_from, active_player) if updated_from else None,
+                "to_hero": self._serialize_hero(updated_to, active_player) if updated_to else None,
+                "destination": res["destination"],
+                "target_slot": res["target_slot"],
+                "transferred_count": res["transferred_count"],
+            }
 
     def set_resources(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self.lock:

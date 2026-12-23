@@ -68,20 +68,34 @@
     air: "var(--school-air)",
   };
 
+  const SPELL_SCHOOL_LABELS = {
+    earth: "Земля",
+    water: "Вода",
+    fire: "Огонь",
+    air: "Воздух",
+  };
+
+  const NON_TRANSFERABLE_ARTIFACT_IDS = new Set([0, 3]);
+  const WAR_MACHINE_ARTIFACT_IDS = new Set([4, 5, 6, 146]);
+  const COMBO_ARTIFACT_IDS = new Set([
+    129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 160,
+  ]);
+
   const ICONS = {
     info: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 7.5v3.5M8 5.25h.01"/></svg>`,
     ok: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.25 8.5l3 3 6.5-6.75"/></svg>`,
     warn: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5L14 13H2L8 2.5z"/><path d="M8 6.5v3M8 11.25h.01"/></svg>`,
     err: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.25 4.25l7.5 7.5M11.75 4.25l-7.5 7.5"/></svg>`,
     close: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>`,
+    transfer: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10"/><path d="M9 4l4 4-4 4"/></svg>`,
     star: `<svg class="hero-active-star" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5l1.95 4.05 4.45.65-3.2 3.15.75 4.45L8 11.7l-3.95 2.1.75-4.45-3.2-3.15 4.45-.65L8 1.5z"/></svg>`,
   };
 
   // Classic Heroes III sprite atlas geometry (7 WebP sheets, 0 per-item HTTP requests)
   const ATLAS_SPECS = {
-    heroes: { cols: 16, rows: 10, max: 155 },
+    heroes: { cols: 16, rows: 14, max: 214 },
     creatures: { cols: 16, rows: 10, max: 148 },
-    artifacts: { cols: 16, rows: 10, max: 145 },
+    artifacts: { cols: 16, rows: 11, max: 165 },
     spells: { cols: 10, rows: 8, max: 77 },
     skills: { cols: 12, rows: 7, max: 83 },
     resources: { cols: 7, rows: 1, max: 6 },
@@ -119,6 +133,10 @@
     BODY_SLOT_GROUPS,
     RESOURCE_COLORS,
     SCHOOL_CSS_VAR,
+    SPELL_SCHOOL_LABELS,
+    NON_TRANSFERABLE_ARTIFACT_IDS,
+    WAR_MACHINE_ARTIFACT_IDS,
+    COMBO_ARTIFACT_IDS,
     ICONS,
     ATLAS_SPECS,
     xpForLevel,

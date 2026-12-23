@@ -181,6 +181,10 @@ SPELLBOOK_ARTIFACT_ID = 0
 LOCKED_ARTIFACT_ID = 145
 SCROLL_ARTIFACT_ID = 1
 
+NON_TRANSFERABLE_ARTIFACT_IDS: frozenset[int] = frozenset({SPELLBOOK_ARTIFACT_ID, 3})
+WAR_MACHINE_ARTIFACT_IDS: frozenset[int] = frozenset({4, 5, 6, 146})
+COMBO_ARTIFACT_IDS: frozenset[int] = frozenset({129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 160})
+
 RING_BODY_SLOTS: tuple[int, ...] = (6, 7)
 MISC_BODY_SLOTS: tuple[int, ...] = (9, 10, 11, 12, 18)
 

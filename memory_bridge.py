@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import struct
+from typing import Any
 
 from h3_models import *  # noqa: F401, F403
 from h3_models import (
@@ -931,6 +932,260 @@ class HotABridge:
             _STRUCT_2I32.pack_into(buf, i * 8, aid, sub)
         buf[BACKPACK_CAPACITY * 8] = len(items)
         self._write_bytes(hero_addr + OFF_BACKPACK_ARTIFACTS, bytes(buf))
+
+    @staticmethod
+    def _pack_backpack_buffer(items: list[tuple[int, int]]) -> bytes:
+        buf = bytearray(BACKPACK_CAPACITY * 8 + 1)
+        n = min(len(items), BACKPACK_CAPACITY)
+        for i in range(BACKPACK_CAPACITY):
+            aid, sub = items[i] if i < n else (-1, -1)
+            _STRUCT_2I32.pack_into(buf, i * 8, aid, sub)
+        buf[BACKPACK_CAPACITY * 8] = n
+        return bytes(buf)
+
+    def transfer_artifact(
+        self,
+        from_hero_index: int,
+        to_hero_index: int,
+        *,
+        source_type: str,
+        source_index: int = 0,
+        target_mode: str = "auto",
+        allowed_slots: list[int] | None = None,
+        expected_artifact_id: int | None = None,
+        expected_subtype: int | None = None,
+    ) -> dict[str, Any]:
+        if not (0 <= from_hero_index < self.hero_count) or not (0 <= to_hero_index < self.hero_count):
+            raise ValueError("Некорректный индекс героя.")
+        if from_hero_index == to_hero_index:
+            raise ValueError("Нельзя передать артефакт тому же самому герою.")
+        if source_type not in ("body", "backpack", "backpack_all", "backpack_duplicates"):
+            raise ValueError(f"Некорректный тип источника передачи: {source_type}.")
+        if target_mode not in ("auto", "backpack", "equip"):
+            raise ValueError(f"Некорректный режим передачи: {target_mode}.")
+
+        src = self.get_hero(from_hero_index)
+        dst = self.get_hero(to_hero_index)
+        if src is None or dst is None:
+            raise RuntimeError("Герой не найден в памяти.")
+
+        if source_type == "backpack_all":
+            items = list(src.backpack_artifacts)
+            if not items:
+                raise ValueError("Рюкзак героя пуст.")
+            if any(aid in NON_TRANSFERABLE_ARTIFACT_IDS for aid, _sub in items):
+                raise ValueError("Книгу заклинаний и катапульту нельзя передавать.")
+            if any(aid in WAR_MACHINE_ARTIFACT_IDS for aid, _sub in items):
+                raise ValueError(
+                    "Боевые машины нельзя передавать массово в рюкзак — передайте их по отдельности в режиме «Авто»."
+                )
+            free_space = BACKPACK_CAPACITY - len(dst.backpack_artifacts)
+            if len(items) > free_space:
+                raise ValueError(
+                    f"В рюкзаке получателя недостаточно места: свободно {free_space}, нужно {len(items)}."
+                )
+
+            src_bp_addr = self.heroes_base + from_hero_index * HERO_SIZE + OFF_BACKPACK_ARTIFACTS
+            dst_bp_addr = self.heroes_base + to_hero_index * HERO_SIZE + OFF_BACKPACK_ARTIFACTS
+            orig_dst_buf = self._read_bytes(dst_bp_addr, BACKPACK_CAPACITY * 8 + 1)
+            new_dst_buf = self._pack_backpack_buffer(list(dst.backpack_artifacts) + items)
+            empty_src_buf = self._pack_backpack_buffer([])
+
+            self._write_bytes(dst_bp_addr, new_dst_buf)
+            try:
+                self._write_bytes(src_bp_addr, empty_src_buf)
+            except Exception:
+                try:
+                    self._write_bytes(dst_bp_addr, orig_dst_buf)
+                except Exception:
+                    pass
+                raise
+            return {
+                "transferred_count": len(items),
+                "destination": "backpack",
+                "target_slot": None,
+                "artifact_id": -1,
+                "subtype": -1,
+            }
+
+        if source_type == "backpack_duplicates":
+            items = list(src.backpack_artifacts)
+            if not items:
+                raise ValueError("Рюкзак героя пуст.")
+
+            src_locked = compute_locked_body_slots(src.body_artifacts, src.locked_slots)
+            seen_keys: set[tuple[int, int]] = set()
+            for slot_idx, (body_aid, body_sub) in enumerate(src.body_artifacts):
+                if (
+                    body_aid >= 0
+                    and slot_idx not in (SPELLBOOK_SLOT, 16)
+                    and not src_locked[slot_idx]
+                    and body_aid not in NON_TRANSFERABLE_ARTIFACT_IDS
+                ):
+                    seen_keys.add((body_aid, body_sub if body_aid == SCROLL_ARTIFACT_ID else -1))
+
+            has_spellbook = (
+                len(src.body_artifacts) > SPELLBOOK_SLOT
+                and src.body_artifacts[SPELLBOOK_SLOT][0] == SPELLBOOK_ARTIFACT_ID
+            )
+            if has_spellbook:
+                for sid, learned in enumerate(src.learned_spells):
+                    if learned:
+                        seen_keys.add((SCROLL_ARTIFACT_ID, sid))
+
+            kept_items: list[tuple[int, int]] = []
+            dup_items: list[tuple[int, int]] = []
+            for aid, sub in items:
+                if aid < 0 or aid in NON_TRANSFERABLE_ARTIFACT_IDS or aid in WAR_MACHINE_ARTIFACT_IDS:
+                    kept_items.append((aid, sub))
+                    continue
+                key = (aid, sub if aid == SCROLL_ARTIFACT_ID else -1)
+                if key in seen_keys:
+                    dup_items.append((aid, sub))
+                else:
+                    seen_keys.add(key)
+                    kept_items.append((aid, sub))
+
+            if not dup_items:
+                raise ValueError("Дубликаты для передачи не найдены.")
+
+            free_space = BACKPACK_CAPACITY - len(dst.backpack_artifacts)
+            if len(dup_items) > free_space:
+                raise ValueError(
+                    f"В рюкзаке получателя недостаточно места: свободно {free_space}, нужно {len(dup_items)}."
+                )
+
+            src_bp_addr = self.heroes_base + from_hero_index * HERO_SIZE + OFF_BACKPACK_ARTIFACTS
+            dst_bp_addr = self.heroes_base + to_hero_index * HERO_SIZE + OFF_BACKPACK_ARTIFACTS
+            orig_dst_buf = self._read_bytes(dst_bp_addr, BACKPACK_CAPACITY * 8 + 1)
+            new_dst_buf = self._pack_backpack_buffer(list(dst.backpack_artifacts) + dup_items)
+            new_src_buf = self._pack_backpack_buffer(kept_items)
+
+            self._write_bytes(dst_bp_addr, new_dst_buf)
+            try:
+                self._write_bytes(src_bp_addr, new_src_buf)
+            except Exception:
+                try:
+                    self._write_bytes(dst_bp_addr, orig_dst_buf)
+                except Exception:
+                    pass
+                raise
+            return {
+                "transferred_count": len(dup_items),
+                "destination": "backpack",
+                "target_slot": None,
+                "artifact_id": -1,
+                "subtype": -1,
+            }
+
+        if source_type == "body":
+            if not (0 <= source_index < BODY_SLOT_COUNT):
+                raise ValueError("Слот экипировки должен быть от 0 до 18.")
+            if is_body_slot_locked(src.body_artifacts, src.locked_slots, source_index):
+                raise ValueError("Слот заблокирован сборным артефактом.")
+            aid, sub = src.body_artifacts[source_index]
+            if aid < 0:
+                raise ValueError("Выбранный слот пуст.")
+            if (expected_artifact_id is not None and aid != expected_artifact_id) or (
+                expected_subtype is not None and sub != expected_subtype
+            ):
+                raise ValueError("Содержимое слота изменилось. Повторите действие.")
+            if source_index in (SPELLBOOK_SLOT, 16) or aid in NON_TRANSFERABLE_ARTIFACT_IDS:
+                raise ValueError("Книгу заклинаний и катапульту нельзя передавать.")
+            if aid in COMBO_ARTIFACT_IDS and any(
+                compute_locked_body_slots(src.body_artifacts, src.locked_slots)
+            ):
+                raise ValueError(
+                    "Сборный артефакт надет и блокирует слоты — сначала снимите его в игре, затем передайте."
+                )
+        else:  # source_type == "backpack"
+            if not (0 <= source_index < len(src.backpack_artifacts)):
+                raise ValueError("Предмет в рюкзаке не найден.")
+            aid, sub = src.backpack_artifacts[source_index]
+            if aid < 0:
+                raise ValueError("Предмет в рюкзаке не найден.")
+            if (expected_artifact_id is not None and aid != expected_artifact_id) or (
+                expected_subtype is not None and sub != expected_subtype
+            ):
+                raise ValueError("Содержимое рюкзака изменилось. Повторите действие.")
+            if aid in NON_TRANSFERABLE_ARTIFACT_IDS:
+                raise ValueError("Книгу заклинаний и катапульту нельзя передавать.")
+
+        is_war_machine = (aid in WAR_MACHINE_ARTIFACT_IDS) or (
+            source_type == "body" and source_index in (13, 14, 15)
+        )
+        is_combo = aid in COMBO_ARTIFACT_IDS
+        dst_locked = compute_locked_body_slots(dst.body_artifacts, dst.locked_slots)
+        candidate_slots = [
+            s
+            for s in (allowed_slots or [])
+            if 0 <= s < BODY_SLOT_COUNT
+            and s not in (SPELLBOOK_SLOT, 16)
+            and not dst_locked[s]
+            and dst.body_artifacts[s][0] < 0
+        ]
+
+        if is_war_machine:
+            if target_mode == "backpack":
+                raise ValueError("Боевые машины нельзя класть в рюкзак — выберите режим «Авто».")
+            if not candidate_slots:
+                raise ValueError("У получателя уже занят соответствующий слот боевой машины.")
+            dest_kind, dest_slot = "body", candidate_slots[0]
+        elif is_combo:
+            if target_mode == "equip":
+                raise ValueError("Сборный артефакт передаётся только в рюкзак (надеть его можно в игре).")
+            if len(dst.backpack_artifacts) >= BACKPACK_CAPACITY:
+                raise ValueError("Рюкзак получателя полон (64/64).")
+            dest_kind, dest_slot = "backpack", None
+        else:
+            if target_mode == "backpack":
+                if len(dst.backpack_artifacts) >= BACKPACK_CAPACITY:
+                    raise ValueError("Рюкзак получателя полон (64/64).")
+                dest_kind, dest_slot = "backpack", None
+            elif target_mode == "equip":
+                if not candidate_slots:
+                    raise ValueError("У получателя нет свободного подходящего слота экипировки.")
+                dest_kind, dest_slot = "body", candidate_slots[0]
+            else:  # "auto"
+                if candidate_slots:
+                    dest_kind, dest_slot = "body", candidate_slots[0]
+                elif len(dst.backpack_artifacts) < BACKPACK_CAPACITY:
+                    dest_kind, dest_slot = "backpack", None
+                else:
+                    raise ValueError("У получателя нет свободного слота и рюкзак полон (64/64).")
+
+        dst_bp_rollback_idx = len(dst.backpack_artifacts)
+        if dest_kind == "body":
+            assert dest_slot is not None
+            self.set_body_artifact(
+                to_hero_index, dest_slot, aid, sub, valid_ids=None, allowed_slots=None
+            )
+        else:
+            self.add_backpack_artifact(to_hero_index, aid, sub, valid_ids=None)
+
+        try:
+            if source_type == "body":
+                self.set_body_artifact(from_hero_index, source_index, -1, -1)
+            else:
+                self.remove_backpack_artifact(from_hero_index, source_index)
+        except Exception:
+            try:
+                if dest_kind == "body":
+                    assert dest_slot is not None
+                    self.set_body_artifact(to_hero_index, dest_slot, -1, -1)
+                else:
+                    self.remove_backpack_artifact(to_hero_index, dst_bp_rollback_idx)
+            except Exception:
+                pass
+            raise
+
+        return {
+            "transferred_count": 1,
+            "destination": dest_kind,
+            "target_slot": dest_slot,
+            "artifact_id": aid,
+            "subtype": sub,
+        }
 
     def get_player(self, owner: int) -> PlayerData | None:
         if not self.handle or not self.world_addr or not (0 <= owner <= 7):

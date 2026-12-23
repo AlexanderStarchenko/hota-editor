@@ -7,11 +7,17 @@ game artwork in at most 7 cached HTTP requests. Never writes to the game folder.
 
 from __future__ import annotations
 
+import io
+import json
 import logging
 import os
 import shutil
 import struct
+import threading
+import urllib.parse
+import urllib.request
 import zlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -27,18 +33,22 @@ logger = logging.getLogger("hota_editor.assets")
 
 APP_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = APP_DIR / "assets_cache"
-ASSETS_VERSION = 4
+ASSETS_VERSION = 6
 _SENTINEL_FILE = ASSETS_DIR / f".v{ASSETS_VERSION}.ready"
+_HOTA_HEROES_CACHE_DIR = ASSETS_DIR / "hota_heroes"
+_HOTA_ARTIFACTS_CACHE_DIR = ASSETS_DIR / "hota_artifacts"
+_WIKI_API_URL = "https://heroes.thelazy.net/api.php"
+_WIKI_USER_AGENT = "HotAEditorAssetFetcher/1.0"
 
 _STRUCT_3U32 = struct.Struct("<III")
 _STRUCT_4U32 = struct.Struct("<IIII")
 _STRUCT_DEF_FRAME = struct.Struct("<IIIIIIii")
 
-# Deterministic sprite atlas grid specs (must match ui/app.js & ui/styles.css)
+# Deterministic sprite atlas grid specs (must match ui/js/constants.js & ui/styles.css)
 ATLAS_SPECS: dict[str, dict[str, int]] = {
-    "heroes": {"cols": 16, "rows": 10, "cell_w": 48, "cell_h": 32, "count": 156},
+    "heroes": {"cols": 16, "rows": 14, "cell_w": 48, "cell_h": 32, "count": 215},
     "creatures": {"cols": 16, "rows": 10, "cell_w": 32, "cell_h": 32, "count": 149},
-    "artifacts": {"cols": 16, "rows": 10, "cell_w": 44, "cell_h": 44, "count": 146},
+    "artifacts": {"cols": 16, "rows": 11, "cell_w": 44, "cell_h": 44, "count": 166},
     "spells": {"cols": 10, "rows": 8, "cell_w": 48, "cell_h": 36, "count": 78},
     "skills": {"cols": 12, "rows": 7, "cell_w": 32, "cell_h": 32, "count": 84},
     "resources": {"cols": 7, "rows": 1, "cell_w": 32, "cell_h": 32, "count": 7},
@@ -76,6 +86,94 @@ _SPECIAL_HERO_PORTRAITS: dict[int, str] = {
     153: "HPS008Sh.pcx",   # Mutare Drake
     154: "HPS001Sh.pcx",   # Boragus
     155: "HPS131Dm.pcx",   # Xeron
+}
+
+# HotA 1.8.1 hero ID (156..214) -> heroes.thelazy.net Hero_<Name>_small.png name.
+# Used only to populate the gitignored local assets_cache/ (HotA.lod is not extracted).
+_HOTA_HERO_WIKI_NAMES: dict[int, str] = {
+    156: "Corkes",
+    157: "Jeremy",
+    158: "Illor",
+    159: "Derek",
+    160: "Leena",
+    161: "Anabel",
+    162: "Cassiopeia",
+    163: "Miriam",
+    164: "Casmetra",
+    165: "Eovacius",
+    166: "Spint",
+    167: "Andal",
+    168: "Manfred",
+    169: "Zilare",
+    170: "Astra",
+    171: "Dargem",
+    172: "Bidley",
+    173: "Tark",
+    174: "Elmore",
+    175: "Beatrice",
+    176: "Kinkeria",
+    177: "Ranloo",
+    178: "Giselle",
+    179: "Henrietta",
+    180: "Sam",
+    181: "Tancred",
+    182: "Melchior",
+    183: "Floribert",
+    184: "Wynona",
+    185: "Dury",
+    186: "Morton",
+    187: "Celestine",
+    188: "Todd",
+    189: "Agar",
+    190: "Bertram",
+    191: "Wrathmont",
+    192: "Ziph",
+    193: "Victoria",
+    194: "Eanswythe",
+    195: "Frederick",
+    196: "Tavin",
+    197: "Murdoch",
+    198: "Dhuin",
+    199: "Oidana",
+    200: "Neia",
+    201: "Eikthurn",
+    202: "Creyle",
+    203: "Spadum",
+    204: "Kynr",
+    205: "Ergon",
+    206: "Kriv",
+    207: "Glacius",
+    208: "Sial",
+    209: "Dalton",
+    210: "Biarma",
+    211: "Akka",
+    212: "Vehr",
+    213: "Allora",
+    214: "Haugir",
+}
+
+# HotA 1.8.1 artifact ID (146..165) -> heroes.thelazy.net Artifact_<Name>.gif filename.
+_HOTA_ARTIFACT_WIKI_FILES: dict[int, str] = {
+    146: "File:Artifact Cannon.gif",
+    147: "File:Artifact Trident of Dominion.gif",
+    148: "File:Artifact Shield of Naval Glory.gif",
+    149: "File:Artifact Royal Armor of Nix.gif",
+    150: "File:Artifact Crown of the Five Seas.gif",
+    151: "File:Artifact Wayfarer's Boots.gif",
+    152: "File:Artifact Runes of Imminency.gif",
+    153: "File:Artifact Demon's Horseshoe.gif",
+    154: "File:Artifact Shaman's Puppet.gif",
+    155: "File:Artifact Hideous Mask.gif",
+    156: "File:Artifact Ring of Suppression.gif",
+    157: "File:Artifact Pendant of Downfall.gif",
+    158: "File:Artifact Ring of Oblivion.gif",
+    159: "File:Artifact Cape of Silence.gif",
+    160: "File:Artifact Golden Goose.gif",
+    161: "File:Artifact Horn of the Abyss.gif",
+    162: "File:Artifact Charm of Eclipse.gif",
+    163: "File:Artifact Seal of Sunset.gif",
+    164: "File:Artifact Plate of Dying Light.gif",
+    165: "File:Artifact Sleepkeeper.gif",
 }
 
 # Mapping of ITPA.def frame index for classic towns (0..8)
@@ -339,13 +437,170 @@ def _cleanup_legacy_asset_subdirs() -> None:
                 legacy_png.unlink()
             except OSError:
                 pass
-    for old_v in (".v1.ready", ".v2.ready", ".v3.ready"):
+    for old_v in (".v1.ready", ".v2.ready", ".v3.ready", ".v4.ready", ".v5.ready"):
         p = ASSETS_DIR / old_v
         if p.is_file():
             try:
                 p.unlink()
             except OSError:
                 pass
+
+
+def _fetch_wiki_file_urls(id_to_title: dict[int, str]) -> dict[int, str]:
+    """Resolve image URLs on heroes.thelazy.net in batched MediaWiki API calls."""
+    title_to_id = {title: obj_id for obj_id, title in id_to_title.items()}
+    urls: dict[int, str] = {}
+    titles = list(title_to_id.keys())
+    for start in range(0, len(titles), 50):
+        chunk = titles[start : start + 50]
+        params = {
+            "action": "query",
+            "titles": "|".join(chunk),
+            "prop": "imageinfo",
+            "iiprop": "url",
+            "format": "json",
+        }
+        api_url = f"{_WIKI_API_URL}?{urllib.parse.urlencode(params)}"
+        req = urllib.request.Request(api_url, headers={"User-Agent": _WIKI_USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            logger.warning("[ASSETS] Failed querying wiki image URLs: %s", exc)
+            continue
+
+        norm_map: dict[str, str] = {}
+        for item in data.get("query", {}).get("normalized", []):
+            norm_map[item.get("to", "")] = item.get("from", "")
+
+        for page in data.get("query", {}).get("pages", {}).values():
+            title = page.get("title", "")
+            orig_title = norm_map.get(title, title)
+            obj_id = title_to_id.get(title) or title_to_id.get(orig_title)
+            if obj_id is None:
+                continue
+            ii = page.get("imageinfo") or []
+            if ii and isinstance(ii[0], dict):
+                raw_url = str(ii[0].get("url", "")).replace("//images/", "/images/")
+                if raw_url.startswith("https://") or raw_url.startswith("http://"):
+                    urls[obj_id] = raw_url
+    return urls
+
+
+def _download_single_image(obj_id: int, url: str) -> tuple[int, bytes | None]:
+    req = urllib.request.Request(url, headers={"User-Agent": _WIKI_USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return obj_id, resp.read()
+    except Exception as exc:
+        logger.warning("[ASSETS] Failed downloading wiki image %d (%s): %s", obj_id, url, exc)
+        return obj_id, None
+
+
+def _fit_rgba_cell(rgba: Any, cell_w: int, cell_h: int, *, exact_stretch: bool = False) -> Any:
+    if getattr(rgba, "n_frames", 1) > 1:
+        rgba.seek(0)
+        rgba = rgba.convert("RGBA")
+    elif rgba.mode != "RGBA":
+        rgba = rgba.convert("RGBA")
+    if rgba.width == cell_w and rgba.height == cell_h:
+        return rgba
+    if exact_stretch:
+        return rgba.resize((cell_w, cell_h), Image.Resampling.LANCZOS)
+    fitted = rgba.copy()
+    if fitted.width > cell_w or fitted.height > cell_h:
+        fitted.thumbnail((cell_w, cell_h), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (cell_w, cell_h), (0, 0, 0, 0))
+    ox = (cell_w - fitted.width) // 2
+    oy = (cell_h - fitted.height) // 2
+    canvas.paste(fitted, (ox, oy))
+    return canvas
+
+
+def _load_wiki_cached_images(
+    cache_dir: Path,
+    id_to_title: dict[int, str],
+    cell_w: int,
+    cell_h: int,
+    *,
+    allow_download: bool = True,
+    exact_stretch: bool = False,
+) -> dict[int, Any]:
+    """Load HotA wiki images from local cache, optionally downloading missing ones."""
+    if Image is None:
+        return {}
+    images: dict[int, Any] = {}
+    missing: dict[int, str] = {}
+
+    for obj_id in sorted(id_to_title):
+        cache_path = cache_dir / f"{obj_id}.png"
+        if cache_path.is_file():
+            try:
+                with Image.open(cache_path) as im:
+                    if getattr(im, "n_frames", 1) > 1:
+                        im.seek(0)
+                    rgba = im.convert("RGBA")
+                images[obj_id] = _fit_rgba_cell(rgba, cell_w, cell_h, exact_stretch=exact_stretch)
+                continue
+            except Exception as exc:
+                logger.warning("[ASSETS] Corrupt cached wiki image %s: %s", cache_path, exc)
+                try:
+                    cache_path.unlink()
+                except OSError:
+                    pass
+        missing[obj_id] = id_to_title[obj_id]
+
+    if not missing or not allow_download:
+        return images
+
+    urls = _fetch_wiki_file_urls(missing)
+    if not urls:
+        return images
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(_download_single_image, obj_id, url) for obj_id, url in urls.items()]
+        for fut in as_completed(futures):
+            obj_id, raw = fut.result()
+            if not raw:
+                continue
+            tmp_path = cache_dir / f".{obj_id}.png.{os.getpid()}.{threading.get_ident()}.tmp"
+            try:
+                with Image.open(io.BytesIO(raw)) as im:
+                    if getattr(im, "n_frames", 1) > 1:
+                        im.seek(0)
+                    rgba = im.convert("RGBA")
+                fitted = _fit_rgba_cell(rgba, cell_w, cell_h, exact_stretch=exact_stretch)
+                fitted.save(tmp_path, format="PNG")
+                os.replace(tmp_path, cache_dir / f"{obj_id}.png")
+                images[obj_id] = fitted
+            except Exception as exc:
+                logger.warning("[ASSETS] Invalid wiki image for %d: %s", obj_id, exc)
+                try:
+                    if tmp_path.exists():
+                        tmp_path.unlink()
+                except OSError:
+                    pass
+
+    return images
+
+
+def _load_hota_hero_portraits(*, allow_download: bool = True) -> dict[int, Any]:
+    id_to_title = {hid: f"File:Hero {name} small.png" for hid, name in _HOTA_HERO_WIKI_NAMES.items()}
+    return _load_wiki_cached_images(
+        _HOTA_HEROES_CACHE_DIR, id_to_title, 48, 32, allow_download=allow_download, exact_stretch=True
+    )
+
+
+def _load_hota_artifact_icons(*, allow_download: bool = True) -> dict[int, Any]:
+    return _load_wiki_cached_images(
+        _HOTA_ARTIFACTS_CACHE_DIR,
+        _HOTA_ARTIFACT_WIKI_FILES,
+        44,
+        44,
+        allow_download=allow_download,
+        exact_stretch=False,
+    )
 
 
 def _list_lod_hps_names(lod_path: str) -> dict[str, str]:
@@ -423,6 +678,10 @@ def ensure_assets_extracted(game_dir: str = DEFAULT_GAME_DIR, force: bool = Fals
     if "Artifact.def" in def_entries:
         frames = _extract_def_frames(def_entries["Artifact.def"], transparent_shadow=True)
         items = {aid: img for aid, img in enumerate(frames)}
+        # Overlay HotA-only artifact icons (146..165) from local cache / public wiki
+        hota_arts = _load_hota_artifact_icons(allow_download=True)
+        for aid, img in hota_arts.items():
+            items[aid] = img
         if items:
             counts["artifacts"] = _save_atlas("artifacts", items)
 
@@ -487,6 +746,10 @@ def ensure_assets_extracted(game_dir: str = DEFAULT_GAME_DIR, force: bool = Fals
             img = _decode_h3_pcx(raw)
             if img is not None:
                 hero_items[hid] = img
+        # Overlay HotA-only hero portraits (156..214) from local cache / public wiki
+        hota_heroes = _load_hota_hero_portraits(allow_download=True)
+        for hid, img in hota_heroes.items():
+            hero_items[hid] = img
         if hero_items:
             counts["heroes"] = _save_atlas("heroes", hero_items)
 

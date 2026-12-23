@@ -9,6 +9,10 @@
     BODY_SLOT_GROUPS,
     RESOURCE_COLORS,
     SCHOOL_CSS_VAR,
+    SPELL_SCHOOL_LABELS,
+    NON_TRANSFERABLE_ARTIFACT_IDS,
+    WAR_MACHINE_ARTIFACT_IDS,
+    COMBO_ARTIFACT_IDS,
     ICONS,
     ATLAS_SPECS,
     xpForLevel,
@@ -38,7 +42,8 @@
         }
       }
     };
-    img.src = `/assets/${category}.webp`;
+    const ver = category === "heroes" ? "?v=5" : category === "artifacts" ? "?v=6" : "";
+    img.src = `/assets/${category}.webp${ver}`;
   }
 
   function resolveSpritePosition(category, id, sub = null) {
@@ -144,8 +149,14 @@
     grailPingUntil: 0,
     grailPingRaf: null,
     spellSchoolFilter: "all",
-    spellLevelFilter: 0,
+    spellLevelFilter: "0",
     spellAdvOnly: false,
+    isSpellBatchPending: false,
+    artTransferTargetIndex: null,
+    artTransferMode: "auto",
+    artTransferSelectSig: "",
+    artTransferSelectStructureSig: "",
+    isArtTransferPending: false,
     towns: [],
     townsByIndex: new Map(),
     townBuildings: {},
@@ -224,7 +235,17 @@
     spellSearch: document.getElementById("spell-search"),
     spellAdvOnlyBtn: document.getElementById("spell-adv-only-btn"),
     spellResetFiltersBtn: document.getElementById("spell-reset-filters-btn"),
+    spellBatchBar: document.getElementById("spell-batch-bar"),
+    spellBatchSummary: document.getElementById("spell-batch-summary"),
+    learnLvl13SpellsBtn: document.getElementById("learn-lvl13-spells-btn"),
+    learnLvl14SpellsBtn: document.getElementById("learn-lvl14-spells-btn"),
+    learnFilteredSpellsBtn: document.getElementById("learn-filtered-spells-btn"),
+    forgetFilteredSpellsBtn: document.getElementById("forget-filtered-spells-btn"),
     spellsGrid: document.getElementById("spells-grid"),
+    artTransferTarget: document.getElementById("art-transfer-target"),
+    artTransferBpTag: document.getElementById("art-transfer-bp-tag"),
+    artTransferJumpBtn: document.getElementById("art-transfer-jump-btn"),
+    artTransferModeBtns: Array.from(document.querySelectorAll("#art-transfer-mode .seg-btn")),
     equippedArtCount: document.getElementById("equipped-art-count"),
     bodySlotsGrid: document.getElementById("body-slots-grid"),
     artSlotTitle: document.getElementById("art-slot-title"),
@@ -232,7 +253,10 @@
     artSlotLockMsg: document.getElementById("art-slot-lock-msg"),
     artEquipSearch: document.getElementById("art-equip-search"),
     artEquipList: document.getElementById("art-equip-list"),
+    transferArtBtn: document.getElementById("transfer-art-btn"),
     unequipArtBtn: document.getElementById("unequip-art-btn"),
+    transferDupsBpBtn: document.getElementById("transfer-dups-bp-btn"),
+    transferAllBpBtn: document.getElementById("transfer-all-bp-btn"),
     backpackCount: document.getElementById("backpack-count"),
     artBpSearch: document.getElementById("art-bp-search"),
     artBpList: document.getElementById("art-bp-list"),
@@ -379,11 +403,16 @@
     }
   }
 
-  function confirmWithArming(key, btn, confirmText) {
+  function confirmWithArming(key, btn, confirmText, token = null) {
     if (!btn) return true;
     if (state.confirmStates.has(key)) {
-      disarmConfirmation(key);
-      return true;
+      const existing = state.confirmStates.get(key);
+      if (token !== null && existing.token !== null && existing.token !== token) {
+        disarmConfirmation(key);
+      } else {
+        disarmConfirmation(key);
+        return true;
+      }
     }
     const labelEl = btn.querySelector("span") || null;
     const defaultText = labelEl ? labelEl.textContent : btn.textContent;
@@ -394,7 +423,7 @@
       btn.textContent = confirmText;
     }
     const timer = setTimeout(() => disarmConfirmation(key), 4000);
-    state.confirmStates.set(key, { btn, labelEl, defaultText, timer });
+    state.confirmStates.set(key, { btn, labelEl, defaultText, timer, token });
     return false;
   }
 
@@ -630,7 +659,14 @@
     for (let i = 0; i < a.length; i++) {
       const x = a[i];
       const y = b[i];
-      if (x.slot !== y.slot || x.id !== y.id || x.locked !== y.locked || x.name !== y.name || x.slot_name !== y.slot_name) {
+      if (
+        x.slot !== y.slot ||
+        x.id !== y.id ||
+        x.subtype !== y.subtype ||
+        x.locked !== y.locked ||
+        x.name !== y.name ||
+        x.slot_name !== y.slot_name
+      ) {
         return false;
       }
     }
@@ -643,7 +679,9 @@
     for (let i = 0; i < a.length; i++) {
       const x = a[i];
       const y = b[i];
-      if (x.bp_index !== y.bp_index || x.id !== y.id || x.name !== y.name) return false;
+      if (x.bp_index !== y.bp_index || x.id !== y.id || x.subtype !== y.subtype || x.name !== y.name) {
+        return false;
+      }
     }
     return true;
   }
@@ -1581,10 +1619,70 @@
   /* ================================================================== */
   /* SPELLBOOK                                                          */
   /* ================================================================== */
+  function spellMatchesLevelFilter(sp, levelFilter) {
+    if (!levelFilter || levelFilter === "0") return true;
+    if (levelFilter === "1-3") return sp.level >= 1 && sp.level <= 3;
+    const exact = Number.parseInt(levelFilter, 10);
+    return Number.isNaN(exact) || exact <= 0 ? true : sp.level === exact;
+  }
+
+  function getFilteredSpellSelection(hero) {
+    const learnedSet = new Set(hero ? hero.learned_spells : []);
+    const rawQ = els.spellSearch.value.trim();
+    const q = rawQ.toLowerCase();
+    const hasActiveFilters =
+      Boolean(q) ||
+      state.spellSchoolFilter !== "all" ||
+      state.spellLevelFilter !== "0" ||
+      state.spellAdvOnly;
+
+    const matched = [];
+    const matchedLearnedIds = [];
+    const matchedUnlearnedIds = [];
+    const lvl13UnlearnedIds = [];
+    const lvl14UnlearnedIds = [];
+
+    for (let i = 0; i < state.spells.length; i++) {
+      const sp = state.spells[i];
+      const isLearned = learnedSet.has(sp.id);
+      if (!isLearned) {
+        if (sp.level >= 1 && sp.level <= 3) lvl13UnlearnedIds.push(sp.id);
+        if (sp.level >= 1 && sp.level <= 4) lvl14UnlearnedIds.push(sp.id);
+      }
+      if (state.spellSchoolFilter !== "all" && !sp.schools.includes(state.spellSchoolFilter)) {
+        continue;
+      }
+      if (!spellMatchesLevelFilter(sp, state.spellLevelFilter)) {
+        continue;
+      }
+      if (state.spellAdvOnly && !sp.is_adventure) {
+        continue;
+      }
+      if (q && !(sp._searchText || sp.name.toLowerCase()).includes(q)) continue;
+      matched.push(sp);
+      if (isLearned) {
+        matchedLearnedIds.push(sp.id);
+      } else {
+        matchedUnlearnedIds.push(sp.id);
+      }
+    }
+
+    return {
+      rawQ,
+      hasActiveFilters,
+      matched,
+      matchedLearnedIds,
+      matchedUnlearnedIds,
+      lvl13UnlearnedIds,
+      lvl14UnlearnedIds,
+    };
+  }
+
   function resetSpellFilters() {
+    disarmConfirmation("forget-filtered-spells");
     els.spellSearch.value = "";
     state.spellSchoolFilter = "all";
-    state.spellLevelFilter = 0;
+    state.spellLevelFilter = "0";
     state.spellAdvOnly = false;
     for (let i = 0; i < els.spellSchoolBtns.length; i++) {
       const b = els.spellSchoolBtns[i];
@@ -1620,46 +1718,120 @@
       state.advSpells.every((sp) => learnedSet.has(sp.id));
     const hasAnyLearned = hero.learned_spells.length > 0;
 
-    els.learnAllSpellsBtn.disabled = allLearned;
+    els.learnAllSpellsBtn.disabled = allLearned || state.isSpellBatchPending;
     els.learnAllSpellsBtn.title = allLearned
       ? "Все заклинания уже изучены"
       : "Выдать книгу и выучить все заклинания";
-    els.learnAdvSpellsBtn.disabled = allAdvLearned;
+    els.learnAdvSpellsBtn.disabled = allAdvLearned || state.isSpellBatchPending;
     els.learnAdvSpellsBtn.title = allAdvLearned
       ? "Все походные заклинания уже в книге"
       : "Добавить все походные заклинания в книгу героя";
-    els.clearSpellsBtn.disabled = !hasAnyLearned;
+    els.clearSpellsBtn.disabled = !hasAnyLearned || state.isSpellBatchPending;
     els.clearSpellsBtn.title = hasAnyLearned
       ? "Удалить все изученные заклинания из книги"
       : "В книге нет изученных заклинаний";
     if (!hasAnyLearned) disarmConfirmation("clear-spells");
 
-    const q = els.spellSearch.value.trim().toLowerCase();
-    const hasActiveFilters =
-      Boolean(q) ||
-      state.spellSchoolFilter !== "all" ||
-      state.spellLevelFilter > 0 ||
-      state.spellAdvOnly;
+    const {
+      rawQ,
+      hasActiveFilters,
+      matched,
+      matchedLearnedIds,
+      matchedUnlearnedIds,
+      lvl13UnlearnedIds,
+      lvl14UnlearnedIds,
+    } = getFilteredSpellSelection(hero);
+
     if (els.spellResetFiltersBtn) {
       els.spellResetFiltersBtn.hidden = !hasActiveFilters;
     }
 
-    els.spellsGrid.textContent = "";
-    const matched = [];
-    for (let i = 0; i < state.spells.length; i++) {
-      const sp = state.spells[i];
-      if (state.spellSchoolFilter !== "all" && !sp.schools.includes(state.spellSchoolFilter)) {
-        continue;
-      }
-      if (state.spellLevelFilter > 0 && sp.level !== state.spellLevelFilter) {
-        continue;
-      }
-      if (state.spellAdvOnly && !sp.is_adventure) {
-        continue;
-      }
-      if (q && !(sp._searchText || sp.name.toLowerCase()).includes(q)) continue;
-      matched.push(sp);
+    if (els.spellBatchBar) {
+      els.spellBatchBar.classList.toggle("is-filtered", hasActiveFilters);
     }
+    if (els.spellBatchSummary) {
+      if (hasActiveFilters) {
+        const parts = [];
+        if (state.spellSchoolFilter !== "all") {
+          parts.push(SPELL_SCHOOL_LABELS[state.spellSchoolFilter] || state.spellSchoolFilter);
+        }
+        if (state.spellLevelFilter === "1-3") {
+          parts.push("1–3 ур.");
+        } else if (state.spellLevelFilter !== "0") {
+          parts.push(`${state.spellLevelFilter} ур.`);
+        }
+        if (state.spellAdvOnly) {
+          parts.push("Походные");
+        }
+        if (rawQ) {
+          parts.push(`«${rawQ}»`);
+        }
+        parts.push(`показано ${matched.length} (изучено ${matchedLearnedIds.length})`);
+        els.spellBatchSummary.textContent = parts.join(" · ");
+      } else {
+        els.spellBatchSummary.textContent = `Быстрый набор без фильтра · показано ${matched.length}`;
+      }
+    }
+
+    if (hasActiveFilters) {
+      if (els.learnLvl13SpellsBtn) els.learnLvl13SpellsBtn.hidden = true;
+      if (els.learnLvl14SpellsBtn) els.learnLvl14SpellsBtn.hidden = true;
+      if (els.learnFilteredSpellsBtn) els.learnFilteredSpellsBtn.hidden = false;
+      if (els.forgetFilteredSpellsBtn) els.forgetFilteredSpellsBtn.hidden = false;
+    } else {
+      disarmConfirmation("forget-filtered-spells");
+      if (els.learnLvl13SpellsBtn) els.learnLvl13SpellsBtn.hidden = false;
+      if (els.learnLvl14SpellsBtn) els.learnLvl14SpellsBtn.hidden = false;
+      if (els.learnFilteredSpellsBtn) els.learnFilteredSpellsBtn.hidden = true;
+      if (els.forgetFilteredSpellsBtn) els.forgetFilteredSpellsBtn.hidden = true;
+    }
+
+    const busy = state.isSpellBatchPending;
+    if (els.learnLvl13SpellsBtn) {
+      const n13 = lvl13UnlearnedIds.length;
+      els.learnLvl13SpellsBtn.textContent = `+ 1–3 ур. (${n13})`;
+      els.learnLvl13SpellsBtn.disabled = busy || n13 === 0;
+      els.learnLvl13SpellsBtn.title =
+        n13 === 0
+          ? "Все заклинания 1–3 уровня уже изучены"
+          : `Выучить оставшиеся заклинания 1–3 уровня (${n13})`;
+    }
+    if (els.learnLvl14SpellsBtn) {
+      const n14 = lvl14UnlearnedIds.length;
+      els.learnLvl14SpellsBtn.textContent = `+ 1–4 ур. (${n14})`;
+      els.learnLvl14SpellsBtn.disabled = busy || n14 === 0;
+      els.learnLvl14SpellsBtn.title =
+        n14 === 0
+          ? "Все заклинания 1–4 уровня уже изучены"
+          : `Выучить оставшиеся заклинания 1–4 уровня (${n14})`;
+    }
+    if (els.learnFilteredSpellsBtn) {
+      const k = matchedUnlearnedIds.length;
+      els.learnFilteredSpellsBtn.textContent = `+ Выучить показанные (${k})`;
+      els.learnFilteredSpellsBtn.disabled = busy || k === 0;
+      els.learnFilteredSpellsBtn.title =
+        k === 0
+          ? matched.length === 0
+            ? "По текущему фильтру нет заклинаний"
+            : "Все показанные заклинания уже изучены"
+          : `Добавить показанные неизученные заклинания (${k})`;
+    }
+    if (els.forgetFilteredSpellsBtn) {
+      const l = matchedLearnedIds.length;
+      if (l < 10 && state.confirmStates.has("forget-filtered-spells")) {
+        disarmConfirmation("forget-filtered-spells");
+      }
+      if (!state.confirmStates.has("forget-filtered-spells")) {
+        els.forgetFilteredSpellsBtn.textContent = `Убрать показанные (${l})`;
+      }
+      els.forgetFilteredSpellsBtn.disabled = busy || l === 0;
+      els.forgetFilteredSpellsBtn.title =
+        l === 0
+          ? "Среди показанных нет изученных заклинаний"
+          : `Убрать показанные изученные заклинания (${l})`;
+    }
+
+    els.spellsGrid.textContent = "";
 
     if (matched.length === 0) {
       const empty = document.createElement("div");
@@ -1742,8 +1914,361 @@
   }
 
   /* ================================================================== */
-  /* ARTIFACTS (3 GROUPS + 1-CLICK EQUIP & BACKPACK)                    */
+  /* ARTIFACTS (3 GROUPS + 1-CLICK EQUIP, BACKPACK & TRANSFER)          */
   /* ================================================================== */
+  function resolveArtTransferTarget(hero) {
+    if (!hero || state.heroes.length < 2) {
+      state.artTransferTargetIndex = null;
+      return null;
+    }
+    if (state.artTransferTargetIndex !== null && state.artTransferTargetIndex !== hero.index) {
+      const existing = state.heroesByIndex.get(state.artTransferTargetIndex);
+      if (existing) return existing;
+    }
+    let bestSameOwner = null;
+    let firstOther = null;
+    for (let i = 0; i < state.heroes.length; i++) {
+      const h = state.heroes[i];
+      if (h.index === hero.index) continue;
+      if (!firstOther) firstOther = h;
+      if (h.owner === hero.owner) {
+        if (
+          !bestSameOwner ||
+          (h.power ?? 0) > (bestSameOwner.power ?? 0) ||
+          ((h.power ?? 0) === (bestSameOwner.power ?? 0) && (h.level ?? 0) > (bestSameOwner.level ?? 0)) ||
+          ((h.power ?? 0) === (bestSameOwner.power ?? 0) &&
+            (h.level ?? 0) === (bestSameOwner.level ?? 0) &&
+            (h.experience ?? 0) > (bestSameOwner.experience ?? 0))
+        ) {
+          bestSameOwner = h;
+        }
+      }
+    }
+    const resolved = bestSameOwner || firstOther || null;
+    state.artTransferTargetIndex = resolved ? resolved.index : null;
+    return resolved;
+  }
+
+  function renderArtTransferBar(hero) {
+    const target = resolveArtTransferTarget(hero);
+    const select = els.artTransferTarget;
+    if (select) {
+      const sameOwner = [];
+      const otherOwner = [];
+      for (let i = 0; i < state.heroes.length; i++) {
+        const h = state.heroes[i];
+        if (!hero || h.index === hero.index) continue;
+        if (h.owner === hero.owner) {
+          sameOwner.push(h);
+        } else {
+          otherOwner.push(h);
+        }
+      }
+      const sigParts = [hero ? String(hero.index) : "-"];
+      const structParts = [hero ? String(hero.index) : "-"];
+      for (let i = 0; i < sameOwner.length; i++) {
+        const h = sameOwner[i];
+        sigParts.push(`s:${h.index}:${h.name}:${h.level}:${h.backpack.length}`);
+        structParts.push(`s:${h.index}`);
+      }
+      for (let i = 0; i < otherOwner.length; i++) {
+        const h = otherOwner[i];
+        sigParts.push(`o:${h.index}:${h.name}:${h.level}:${h.backpack.length}:${h.owner}`);
+        structParts.push(`o:${h.index}:${h.owner}`);
+      }
+      const sig = sigParts.join("|");
+      const structureSig = structParts.join("|");
+      const isSelectFocused =
+        typeof document.hasFocus === "function"
+          ? document.hasFocus() && document.activeElement === select
+          : document.activeElement === select;
+      const shouldDeferRebuild =
+        isSelectFocused &&
+        select.options.length > 0 &&
+        sameOwner.length + otherOwner.length > 0 &&
+        structureSig === state.artTransferSelectStructureSig;
+
+      if (sig !== state.artTransferSelectSig && !shouldDeferRebuild) {
+        state.artTransferSelectSig = sig;
+        state.artTransferSelectStructureSig = structureSig;
+        select.textContent = "";
+        if (sameOwner.length === 0 && otherOwner.length === 0) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "Нет других героев";
+          opt.disabled = true;
+          select.appendChild(opt);
+        } else {
+          const appendGroup = (label, list) => {
+            if (list.length === 0) return;
+            const grp = document.createElement("optgroup");
+            grp.label = label;
+            for (let i = 0; i < list.length; i++) {
+              const h = list[i];
+              const opt = document.createElement("option");
+              opt.value = String(h.index);
+              opt.textContent = `${h.name} (Ур. ${h.level} · ${h.backpack.length}/64)`;
+              grp.appendChild(opt);
+            }
+            select.appendChild(grp);
+          };
+          appendGroup("Ваши герои", sameOwner);
+          appendGroup("Другие герои", otherOwner);
+        }
+      }
+
+      select.disabled = !target || state.isArtTransferPending;
+      const targetVal = target ? String(target.index) : "";
+      if (select.value !== targetVal) {
+        select.value = targetVal;
+      }
+    }
+
+    if (els.artTransferBpTag) {
+      els.artTransferBpTag.classList.remove("is-warn", "is-err");
+      if (!target) {
+        els.artTransferBpTag.textContent = "Рюкзак: —";
+        els.artTransferBpTag.title = "Нет героя-получателя";
+      } else {
+        const bpLen = target.backpack.length;
+        els.artTransferBpTag.textContent = `Рюкзак: ${bpLen} / 64`;
+        if (bpLen >= 64) {
+          els.artTransferBpTag.classList.add("is-err");
+          els.artTransferBpTag.title = `Рюкзак «${target.name}» заполнен`;
+        } else if (bpLen >= 60) {
+          els.artTransferBpTag.classList.add("is-warn");
+          els.artTransferBpTag.title = `В рюкзаке «${target.name}» осталось ${64 - bpLen} сл.`;
+        } else {
+          els.artTransferBpTag.title = `Свободных слотов в рюкзаке «${target.name}»: ${64 - bpLen}`;
+        }
+      }
+    }
+
+    if (els.artTransferJumpBtn) {
+      els.artTransferJumpBtn.disabled = !target;
+      els.artTransferJumpBtn.title = target
+        ? `Переключиться на героя «${target.name}» (можно вернуться обратно)`
+        : "Нет героя-получателя";
+    }
+
+    return target;
+  }
+
+  function getArtifactTransferDisabledReason(hero, target, { sourceType, artifactId, locked, slotIndex }) {
+    if (!target) return "Нет героя-получателя";
+    if (locked) return "Слот заблокирован сборным артефактом";
+    if (sourceType === "body" && (slotIndex === 16 || slotIndex === 17)) {
+      return "Слот книги заклинаний или катапульты нельзя передать";
+    }
+    if (artifactId < 0) return "Пустой слот";
+    if (NON_TRANSFERABLE_ARTIFACT_IDS.has(artifactId)) {
+      return "Книга заклинаний и катапульта не передаются";
+    }
+    if (sourceType === "body" && COMBO_ARTIFACT_IDS.has(artifactId) && hero.has_locked_slots) {
+      return "Сборный артефакт надет и блокирует слоты героя";
+    }
+    const isWarMachine =
+      WAR_MACHINE_ARTIFACT_IDS.has(artifactId) ||
+      (sourceType === "body" && (slotIndex === 13 || slotIndex === 14 || slotIndex === 15));
+    if (isWarMachine && state.artTransferMode === "backpack") {
+      return "Боевые машины нельзя положить в рюкзак — выберите режим «Авто»";
+    }
+    if (
+      (state.artTransferMode === "backpack" || COMBO_ARTIFACT_IDS.has(artifactId)) &&
+      target.backpack.length >= 64
+    ) {
+      return `Рюкзак получателя заполнен (64/64)`;
+    }
+    return "";
+  }
+
+  function getTransferAllBpState(hero, target) {
+    const count = hero ? hero.backpack.length : 0;
+    if (count === 0) {
+      return { disabled: true, reason: "Рюкзак пуст" };
+    }
+    if (!target) {
+      return { disabled: true, reason: "Нет героя-получателя" };
+    }
+    for (let i = 0; i < count; i++) {
+      const id = hero.backpack[i].id;
+      if (NON_TRANSFERABLE_ARTIFACT_IDS.has(id)) {
+        return {
+          disabled: true,
+          reason: "В рюкзаке есть непередаваемый предмет (книга или катапульта)",
+        };
+      }
+      if (WAR_MACHINE_ARTIFACT_IDS.has(id)) {
+        return {
+          disabled: true,
+          reason: "В рюкзаке есть боевая машина — передайте её отдельно в режиме «Авто»",
+        };
+      }
+    }
+    const freeSlots = 64 - target.backpack.length;
+    if (freeSlots < count) {
+      return {
+        disabled: true,
+        reason: `Недостаточно места в рюкзаке получателя (свободно ${Math.max(0, freeSlots)} из ${count})`,
+      };
+    }
+    return {
+      disabled: false,
+      reason: `Передать все предметы (${count}) → ${target.name}`,
+    };
+  }
+
+  function updateArtBodyTransferBtn(hero, activeSlot, target = undefined) {
+    if (!els.transferArtBtn || !hero || !activeSlot) return;
+    const recipient = target !== undefined ? target : resolveArtTransferTarget(hero);
+    const reason = getArtifactTransferDisabledReason(hero, recipient, {
+      sourceType: "body",
+      artifactId: activeSlot.id,
+      locked: activeSlot.locked,
+      slotIndex: activeSlot.slot,
+    });
+    els.transferArtBtn.disabled = Boolean(reason) || state.isArtTransferPending;
+    els.transferArtBtn.title = reason
+      ? reason
+      : `Передать «${activeSlot.name}» → ${recipient.name}`;
+  }
+
+  function getDuplicateArtifactCount(hero) {
+    if (!hero || !Array.isArray(hero.backpack) || hero.backpack.length === 0) return 0;
+    const seen = new Set();
+    const body = Array.isArray(hero.body_artifacts) ? hero.body_artifacts : [];
+    for (let i = 0; i < body.length; i++) {
+      const s = body[i];
+      if (
+        s &&
+        !s.locked &&
+        s.slot !== 16 &&
+        s.slot !== 17 &&
+        s.id >= 0 &&
+        !NON_TRANSFERABLE_ARTIFACT_IDS.has(s.id)
+      ) {
+        seen.add(`${s.id}:${s.id === 1 ? s.subtype : -1}`);
+      }
+    }
+    if (hero.has_spellbook && Array.isArray(hero.learned_spells)) {
+      for (let i = 0; i < hero.learned_spells.length; i++) {
+        seen.add(`1:${hero.learned_spells[i]}`);
+      }
+    }
+    let dupCount = 0;
+    for (let i = 0; i < hero.backpack.length; i++) {
+      const item = hero.backpack[i];
+      if (
+        !item ||
+        item.id < 0 ||
+        NON_TRANSFERABLE_ARTIFACT_IDS.has(item.id) ||
+        WAR_MACHINE_ARTIFACT_IDS.has(item.id)
+      ) {
+        continue;
+      }
+      const key = `${item.id}:${item.id === 1 ? item.subtype : -1}`;
+      if (seen.has(key)) {
+        dupCount++;
+      } else {
+        seen.add(key);
+      }
+    }
+    return dupCount;
+  }
+
+  function getTransferDupsBpState(hero, target) {
+    const count = getDuplicateArtifactCount(hero);
+    if (count === 0) {
+      return { disabled: true, count: 0, reason: "Дубликатов в рюкзаке нет" };
+    }
+    if (!target) {
+      return { disabled: true, count, reason: "Нет героя-получателя" };
+    }
+    const freeSlots = 64 - target.backpack.length;
+    if (freeSlots < count) {
+      return {
+        disabled: true,
+        count,
+        reason: `Недостаточно места в рюкзаке получателя (свободно ${Math.max(0, freeSlots)} из ${count})`,
+      };
+    }
+    return {
+      disabled: false,
+      count,
+      reason: `Передать лишние копии и свитки изученных заклинаний (${count}) → ${target.name}. Надетые и по 1 копии останутся.`,
+    };
+  }
+
+  function updateTransferDupsBpBtn(hero, target = undefined) {
+    if (!els.transferDupsBpBtn || !hero) return;
+    const recipient = target !== undefined ? target : resolveArtTransferTarget(hero);
+    const dupState = getTransferDupsBpState(hero, recipient);
+    const armedDup = state.confirmStates.get("transfer-dups-bp");
+    if (
+      dupState.disabled ||
+      dupState.count < 2 ||
+      (armedDup && armedDup.token !== null && armedDup.token !== dupState.count)
+    ) {
+      disarmConfirmation("transfer-dups-bp");
+    }
+    if (!state.confirmStates.has("transfer-dups-bp")) {
+      els.transferDupsBpBtn.textContent =
+        dupState.count > 0 ? `Дубликаты (${dupState.count})` : "Передать дубликаты";
+    }
+    els.transferDupsBpBtn.disabled = dupState.disabled || state.isArtTransferPending;
+    els.transferDupsBpBtn.title = dupState.reason;
+  }
+
+  function updateTransferAllBpBtn(hero, target = undefined) {
+    if (!els.transferAllBpBtn || !hero) return;
+    const recipient = target !== undefined ? target : resolveArtTransferTarget(hero);
+    const bpState = getTransferAllBpState(hero, recipient);
+    const armedAll = state.confirmStates.get("transfer-all-bp");
+    if (
+      bpState.disabled ||
+      hero.backpack.length < 2 ||
+      (armedAll && armedAll.token !== null && armedAll.token !== hero.backpack.length)
+    ) {
+      disarmConfirmation("transfer-all-bp");
+    }
+    if (!state.confirmStates.has("transfer-all-bp")) {
+      els.transferAllBpBtn.textContent =
+        hero.backpack.length > 0 ? `Передать всё (${hero.backpack.length})` : "Передать весь рюкзак";
+    }
+    els.transferAllBpBtn.disabled = bpState.disabled || state.isArtTransferPending;
+    els.transferAllBpBtn.title = bpState.reason;
+  }
+
+  function updateArtTransferDependentUI(hero) {
+    if (!hero) return;
+    const target = renderArtTransferBar(hero);
+    const activeSlot =
+      hero.body_artifacts.find((s) => s.slot === state.selectedBodySlot) || hero.body_artifacts[0];
+    if (activeSlot) {
+      updateArtBodyTransferBtn(hero, activeSlot, target);
+    }
+    updateTransferDupsBpBtn(hero, target);
+    updateTransferAllBpBtn(hero, target);
+    const rows = els.backpackList.querySelectorAll(".backpack-item");
+    for (let i = 0; i < rows.length; i++) {
+      const btn = rows[i].querySelector(".icon-action-btn");
+      const item = hero.backpack[i];
+      if (!btn || !item) continue;
+      const reason = getArtifactTransferDisabledReason(hero, target, {
+        sourceType: "backpack",
+        artifactId: item.id,
+        locked: false,
+        slotIndex: item.bp_index,
+      });
+      btn.disabled = Boolean(reason) || state.isArtTransferPending;
+      btn.title = reason ? reason : `Передать «${item.name}» → ${target.name}`;
+      btn.setAttribute(
+        "aria-label",
+        reason ? reason : `Передать ${item.name} герою ${target.name}`
+      );
+    }
+  }
+
   function renderArtEquipList(hero, bySlot = null, { preserveScroll = true } = {}) {
     const prevEquipScroll = preserveScroll ? els.artEquipList.scrollTop : 0;
     const slotMap = bySlot || new Map(hero.body_artifacts.map((s) => [s.slot, s]));
@@ -1759,6 +2284,7 @@
     els.artSlotLockMsg.hidden = !activeSlot.locked;
     els.unequipArtBtn.disabled = activeSlot.locked || activeSlot.id < 0;
     els.artEquipSearch.disabled = activeSlot.locked;
+    updateArtBodyTransferBtn(hero, activeSlot, resolveArtTransferTarget(hero));
 
     const q = els.artEquipSearch.value.trim().toLowerCase();
     els.artEquipList.textContent = "";
@@ -1871,6 +2397,7 @@
 
   function renderArtifacts(hero) {
     const prevBpInvScroll = els.backpackList.scrollTop;
+    const transferTarget = renderArtTransferBar(hero);
 
     els.bodySlotsGrid.textContent = "";
     const bySlot = new Map(hero.body_artifacts.map((s) => [s.slot, s]));
@@ -1959,6 +2486,8 @@
 
     // Backpack inventory
     els.backpackCount.textContent = `${hero.backpack.length} / 64`;
+    updateTransferDupsBpBtn(hero, transferTarget);
+    updateTransferAllBpBtn(hero, transferTarget);
     els.backpackList.textContent = "";
 
     if (hero.backpack.length === 0) {
@@ -1981,6 +2510,45 @@
         nm.textContent = item.name;
         nm.title = item.name;
 
+        const actions = document.createElement("div");
+        actions.className = "backpack-item-actions";
+
+        const transferReason = getArtifactTransferDisabledReason(hero, transferTarget, {
+          sourceType: "backpack",
+          artifactId: item.id,
+          locked: false,
+          slotIndex: item.bp_index,
+        });
+        const trBtn = document.createElement("button");
+        trBtn.type = "button";
+        trBtn.className = "icon-action-btn";
+        trBtn.innerHTML = ICONS.transfer;
+        trBtn.disabled = Boolean(transferReason) || state.isArtTransferPending;
+        trBtn.title = transferReason
+          ? transferReason
+          : `Передать «${item.name}» → ${transferTarget.name}`;
+        trBtn.setAttribute(
+          "aria-label",
+          transferReason
+            ? transferReason
+            : `Передать ${item.name} герою ${transferTarget.name}`
+        );
+        trBtn.addEventListener("click", () => {
+          const curHero = currentHero();
+          const curTarget = resolveArtTransferTarget(curHero);
+          if (!curHero || !curTarget || trBtn.disabled) return;
+          trBtn.disabled = true;
+          transferArtifact({
+            fromHeroIndex: curHero.index,
+            toHeroIndex: curTarget.index,
+            sourceType: "backpack",
+            sourceIndex: item.bp_index,
+            targetMode: state.artTransferMode,
+            expectedArtifactId: item.id,
+            expectedSubtype: item.subtype,
+          });
+        });
+
         const del = document.createElement("button");
         del.type = "button";
         del.className = "icon-remove-btn";
@@ -1995,10 +2563,11 @@
           });
         });
 
+        actions.append(trBtn, del);
         if (artIcon) {
-          row.append(artIcon, nm, del);
+          row.append(artIcon, nm, actions);
         } else {
-          row.append(nm, del);
+          row.append(nm, actions);
         }
         bpInvFrag.appendChild(row);
       }
@@ -2956,8 +3525,19 @@
     }
   }
 
+  function heroTransferSig(heroes) {
+    if (!Array.isArray(heroes) || heroes.length === 0) return "";
+    const parts = [];
+    for (let i = 0; i < heroes.length; i++) {
+      const h = heroes[i];
+      parts.push(`${h.index}:${h.name}:${h.level}:${h.owner}:${h.backpack?.length ?? 0}`);
+    }
+    return parts.join("|");
+  }
+
   function applyLiveSyncData(data, { fromFocus = false } = {}) {
     const prevHeroesKey = heroesListKey(state.heroes);
+    const prevTransferSig = heroTransferSig(state.heroes);
     const prevSelectedHero = currentHero();
     const prevSelectedIndex = state.selectedHeroIndex;
     const isGrailActive = state.activeTab === "grail";
@@ -2990,6 +3570,7 @@
 
     const newHeroesKey = heroesListKey(state.heroes);
     const heroesChanged = newHeroesKey !== prevHeroesKey;
+    const transferSigChanged = heroTransferSig(state.heroes) !== prevTransferSig;
     if (heroesChanged || state.selectedHeroIndex !== prevSelectedIndex) {
       renderHeroList();
     }
@@ -3086,11 +3667,14 @@
       }
     }
 
-    if (
+    const learnedSpellsOrBookChanged =
       prevSelectedHero.has_spellbook !== hero.has_spellbook ||
-      !numArrayEqual(prevSelectedHero.learned_spells, hero.learned_spells) ||
-      !numArrayEqual(prevSelectedHero.available_spells, hero.available_spells)
-    ) {
+      !numArrayEqual(prevSelectedHero.learned_spells, hero.learned_spells);
+    const availableSpellsChanged = !numArrayEqual(
+      prevSelectedHero.available_spells,
+      hero.available_spells
+    );
+    if (learnedSpellsOrBookChanged || availableSpellsChanged) {
       if (state.activeTab === "spells") {
         renderSpells(hero);
       } else {
@@ -3098,12 +3682,25 @@
       }
     }
 
-    if (
+    const artifactsChanged =
       !bodyArtifactsEqual(prevSelectedHero.body_artifacts, hero.body_artifacts) ||
-      !backpackEqual(prevSelectedHero.backpack, hero.backpack)
-    ) {
+      !backpackEqual(prevSelectedHero.backpack, hero.backpack) ||
+      Boolean(prevSelectedHero.has_locked_slots) !== Boolean(hero.has_locked_slots);
+    if (artifactsChanged) {
       if (state.activeTab === "artifacts") {
         renderArtifacts(hero);
+      } else {
+        state.staleTabs.add("artifacts");
+      }
+    } else if (heroesChanged || transferSigChanged) {
+      if (state.activeTab === "artifacts") {
+        updateArtTransferDependentUI(hero);
+      } else {
+        state.staleTabs.add("artifacts");
+      }
+    } else if (learnedSpellsOrBookChanged) {
+      if (state.activeTab === "artifacts") {
+        updateTransferDupsBpBtn(hero);
       } else {
         state.staleTabs.add("artifacts");
       }
@@ -3152,6 +3749,27 @@
     return next;
   }
 
+  function enqueueDualHeroMutation(idxA, idxB, task) {
+    const lo = Math.min(idxA, idxB);
+    const hi = Math.max(idxA, idxB);
+    if (lo === hi) return enqueueHeroMutation(lo, task);
+    const prevLo = state.heroWriteChains.get(lo) || Promise.resolve();
+    const prevHi = state.heroWriteChains.get(hi) || Promise.resolve();
+    const next = Promise.all([prevLo, prevHi]).then(task, task);
+    const tail = next.catch(() => {});
+    state.heroWriteChains.set(lo, tail);
+    state.heroWriteChains.set(hi, tail);
+    tail.finally(() => {
+      if (state.heroWriteChains.get(lo) === tail) {
+        state.heroWriteChains.delete(lo);
+      }
+      if (state.heroWriteChains.get(hi) === tail) {
+        state.heroWriteChains.delete(hi);
+      }
+    });
+    return next;
+  }
+
   async function drainPendingSync() {
     if (state.pendingManualRefresh) {
       state.pendingManualRefresh = false;
@@ -3191,7 +3809,7 @@
     clearAllDirty();
     updateTownTabBadge();
     els.emptyTitle.textContent = "Нет связи с сервером редактора";
-    els.emptySubtitle.textContent = "Локальный сервер не отвечает. Перезапустите «Запуск.pyw» или «Запуск.bat».";
+    els.emptySubtitle.textContent = "Локальный сервер не отвечает. Перезапустите «Запуск.pyw».";
     renderHeroList();
     renderEditor();
     setStatus(`Ошибка обновления: ${err.message}`, "err");
@@ -3711,6 +4329,31 @@
     });
   }
 
+  async function runSpellBatch(action, spellIds = null) {
+    if (state.isSpellBatchPending) {
+      return false;
+    }
+    const isIdBatch = action === "batch_add" || action === "batch_remove";
+    if (isIdBatch && (!Array.isArray(spellIds) || spellIds.length === 0)) {
+      return false;
+    }
+    state.isSpellBatchPending = true;
+    const heroBefore = currentHero();
+    if (heroBefore && state.activeTab === "spells") {
+      renderSpells(heroBefore);
+    }
+    try {
+      const extra = isIdBatch ? { spell_ids: spellIds } : {};
+      return await runSpellAction(action, extra);
+    } finally {
+      state.isSpellBatchPending = false;
+      const heroAfter = currentHero();
+      if (heroAfter && state.activeTab === "spells") {
+        renderSpells(heroAfter);
+      }
+    }
+  }
+
   function equipArtifact(artifactId) {
     const hero = currentHero();
     if (!hero) return Promise.resolve(false);
@@ -3790,6 +4433,69 @@
         return false;
       } finally {
         endMutation();
+      }
+    });
+  }
+
+  function transferArtifact({
+    fromHeroIndex,
+    toHeroIndex,
+    sourceType,
+    sourceIndex,
+    targetMode = state.artTransferMode,
+    expectedArtifactId,
+    expectedSubtype,
+  }) {
+    if (fromHeroIndex === null || toHeroIndex === null || fromHeroIndex === toHeroIndex) {
+      return Promise.resolve(false);
+    }
+    return enqueueDualHeroMutation(fromHeroIndex, toHeroIndex, async () => {
+      beginMutation();
+      state.isArtTransferPending = true;
+      const curBefore = currentHero();
+      if (curBefore && state.activeTab === "artifacts") {
+        updateArtTransferDependentUI(curBefore);
+      }
+      try {
+        const payload = {
+          from_hero_index: fromHeroIndex,
+          to_hero_index: toHeroIndex,
+          source_type: sourceType,
+          source_index: sourceIndex,
+          target_mode: targetMode,
+        };
+        if (expectedArtifactId !== undefined && expectedArtifactId !== null) {
+          payload.expected_artifact_id = expectedArtifactId;
+        }
+        if (typeof expectedSubtype === "number") {
+          payload.expected_subtype = expectedSubtype;
+        }
+        const res = await api("/api/artifact/transfer", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        updateHeroInState(res.from_hero);
+        updateHeroInState(res.to_hero);
+        if (
+          state.selectedHeroIndex === fromHeroIndex ||
+          state.selectedHeroIndex === toHeroIndex
+        ) {
+          syncHeroFieldsPreservingDirty(currentHero());
+        } else if (state.activeTab === "artifacts") {
+          updateArtTransferDependentUI(currentHero());
+        }
+        setStatus(res.message || "Артефакт передан.", "ok");
+        return true;
+      } catch (err) {
+        setStatus(`Ошибка передачи: ${err.message}`, "err");
+        return false;
+      } finally {
+        state.isArtTransferPending = false;
+        endMutation();
+        const curAfter = currentHero();
+        if (curAfter && state.activeTab === "artifacts") {
+          updateArtTransferDependentUI(curAfter);
+        }
       }
     });
   }
@@ -4073,7 +4779,7 @@
   // Creature search + keyboard nav
   els.creatureSearch.addEventListener("input", () => {
     const hero = currentHero();
-    const slotCid = hero ? hero.army[state.selectedSlot]?.id : null;
+    const slotCid = hero ? (hero.army[state.selectedSlot]?.id ?? -1) : -1;
     const prevCid = state.selectedCreatureId;
     renderCreaturePicker({ allowWarMachineId: slotCid >= 0 ? slotCid : null, selectId: null });
     if (state.selectedCreatureId !== null && (state.selectedCreatureId !== prevCid || slotCid < 0)) {
@@ -4186,23 +4892,56 @@
     const hero = currentHero();
     if (hero) runSpellAction("spellbook", { enabled: !hero.has_spellbook });
   });
-  els.learnAllSpellsBtn.addEventListener("click", () => runSpellAction("set_all"));
-  els.learnAdvSpellsBtn.addEventListener("click", () => runSpellAction("set_adventure"));
+  els.learnAllSpellsBtn.addEventListener("click", () => runSpellBatch("set_all"));
+  els.learnAdvSpellsBtn.addEventListener("click", () => runSpellBatch("set_adventure"));
   els.clearSpellsBtn.addEventListener("click", () => {
     const hero = currentHero();
     if (!hero || hero.learned_spells.length === 0) return;
     if (confirmWithArming("clear-spells", els.clearSpellsBtn, "Точно очистить?")) {
-      runSpellAction("clear");
+      runSpellBatch("clear");
     }
   });
   els.spellResetFiltersBtn?.addEventListener("click", resetSpellFilters);
+  els.learnLvl13SpellsBtn?.addEventListener("click", () => {
+    const hero = currentHero();
+    if (!hero) return;
+    const { lvl13UnlearnedIds } = getFilteredSpellSelection(hero);
+    if (lvl13UnlearnedIds.length > 0) runSpellBatch("batch_add", lvl13UnlearnedIds);
+  });
+  els.learnLvl14SpellsBtn?.addEventListener("click", () => {
+    const hero = currentHero();
+    if (!hero) return;
+    const { lvl14UnlearnedIds } = getFilteredSpellSelection(hero);
+    if (lvl14UnlearnedIds.length > 0) runSpellBatch("batch_add", lvl14UnlearnedIds);
+  });
+  els.learnFilteredSpellsBtn?.addEventListener("click", () => {
+    const hero = currentHero();
+    if (!hero) return;
+    const { matchedUnlearnedIds } = getFilteredSpellSelection(hero);
+    if (matchedUnlearnedIds.length > 0) runSpellBatch("batch_add", matchedUnlearnedIds);
+  });
+  els.forgetFilteredSpellsBtn?.addEventListener("click", () => {
+    const hero = currentHero();
+    if (!hero) return;
+    const { matchedLearnedIds } = getFilteredSpellSelection(hero);
+    if (matchedLearnedIds.length === 0) return;
+    if (matchedLearnedIds.length >= 10) {
+      if (confirmWithArming("forget-filtered-spells", els.forgetFilteredSpellsBtn, "Точно убрать?")) {
+        runSpellBatch("batch_remove", matchedLearnedIds);
+      }
+    } else {
+      runSpellBatch("batch_remove", matchedLearnedIds);
+    }
+  });
   els.spellSearch.addEventListener("input", () => {
+    disarmConfirmation("forget-filtered-spells");
     const hero = currentHero();
     if (hero) renderSpells(hero);
   });
 
   els.spellSchoolBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
+      disarmConfirmation("forget-filtered-spells");
       state.spellSchoolFilter = btn.dataset.school;
       els.spellSchoolBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
       const hero = currentHero();
@@ -4212,7 +4951,8 @@
 
   els.spellLevelBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.spellLevelFilter = Number.parseInt(btn.dataset.level, 10) || 0;
+      disarmConfirmation("forget-filtered-spells");
+      state.spellLevelFilter = btn.dataset.level || "0";
       els.spellLevelBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
       const hero = currentHero();
       if (hero) renderSpells(hero);
@@ -4220,6 +4960,7 @@
   });
 
   els.spellAdvOnlyBtn.addEventListener("click", () => {
+    disarmConfirmation("forget-filtered-spells");
     state.spellAdvOnly = !state.spellAdvOnly;
     els.spellAdvOnlyBtn.classList.toggle("is-active", state.spellAdvOnly);
     els.spellAdvOnlyBtn.setAttribute("aria-pressed", state.spellAdvOnly ? "true" : "false");
@@ -4228,6 +4969,119 @@
   });
 
   // Artifacts
+  els.artTransferTarget?.addEventListener("change", () => {
+    disarmConfirmation("transfer-dups-bp");
+    disarmConfirmation("transfer-all-bp");
+    const nextIdx = Number.parseInt(els.artTransferTarget.value, 10);
+    state.artTransferTargetIndex = Number.isNaN(nextIdx) ? null : nextIdx;
+    const hero = currentHero();
+    if (hero) updateArtTransferDependentUI(hero);
+  });
+  els.artTransferTarget?.addEventListener("blur", () => {
+    const hero = currentHero();
+    if (hero) renderArtTransferBar(hero);
+  });
+  els.artTransferJumpBtn?.addEventListener("click", () => {
+    const prevHero = currentHero();
+    const target = resolveArtTransferTarget(prevHero);
+    if (!prevHero || !target) return;
+    disarmAllConfirmations();
+    state.artTransferTargetIndex = prevHero.index;
+    state.selectedHeroIndex = target.index;
+    clearHeroDirty();
+    updateHeroListSelection();
+    renderEditor();
+    if (state.connected) {
+      syncState({ fromFocus: false });
+    }
+  });
+  els.artTransferModeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      disarmConfirmation("transfer-dups-bp");
+      disarmConfirmation("transfer-all-bp");
+      const mode = btn.dataset.mode === "backpack" ? "backpack" : "auto";
+      state.artTransferMode = mode;
+      els.artTransferModeBtns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      const hero = currentHero();
+      if (hero) updateArtTransferDependentUI(hero);
+    });
+  });
+  els.transferArtBtn?.addEventListener("click", () => {
+    const hero = currentHero();
+    const target = resolveArtTransferTarget(hero);
+    if (!hero || !target || els.transferArtBtn.disabled) return;
+    const activeSlot =
+      hero.body_artifacts.find((s) => s.slot === state.selectedBodySlot) || hero.body_artifacts[0];
+    if (!activeSlot || activeSlot.id < 0 || activeSlot.locked) return;
+    transferArtifact({
+      fromHeroIndex: hero.index,
+      toHeroIndex: target.index,
+      sourceType: "body",
+      sourceIndex: activeSlot.slot,
+      targetMode: state.artTransferMode,
+      expectedArtifactId: activeSlot.id,
+      expectedSubtype: activeSlot.subtype,
+    });
+  });
+  els.transferDupsBpBtn?.addEventListener("click", () => {
+    const hero = currentHero();
+    const target = resolveArtTransferTarget(hero);
+    const dupState = getTransferDupsBpState(hero, target);
+    if (!hero || !target || dupState.disabled || els.transferDupsBpBtn.disabled) return;
+    const runDups = () =>
+      transferArtifact({
+        fromHeroIndex: hero.index,
+        toHeroIndex: target.index,
+        sourceType: "backpack_duplicates",
+        sourceIndex: 0,
+        targetMode: "backpack",
+      });
+    if (dupState.count >= 2) {
+      if (
+        confirmWithArming(
+          "transfer-dups-bp",
+          els.transferDupsBpBtn,
+          `Передать (${dupState.count})?`,
+          dupState.count
+        )
+      ) {
+        runDups();
+      }
+    } else {
+      runDups();
+    }
+  });
+  els.transferAllBpBtn?.addEventListener("click", () => {
+    const hero = currentHero();
+    const target = resolveArtTransferTarget(hero);
+    if (!hero || !target || hero.backpack.length === 0 || els.transferAllBpBtn.disabled) return;
+    const runAll = () =>
+      transferArtifact({
+        fromHeroIndex: hero.index,
+        toHeroIndex: target.index,
+        sourceType: "backpack_all",
+        sourceIndex: 0,
+        targetMode: state.artTransferMode,
+      });
+    if (hero.backpack.length >= 2) {
+      if (
+        confirmWithArming(
+          "transfer-all-bp",
+          els.transferAllBpBtn,
+          `Точно передать (${hero.backpack.length})?`,
+          hero.backpack.length
+        )
+      ) {
+        runAll();
+      }
+    } else {
+      runAll();
+    }
+  });
   els.artEquipSearch.addEventListener("input", () => {
     const hero = currentHero();
     if (hero) renderArtEquipList(hero, null, { preserveScroll: false });
